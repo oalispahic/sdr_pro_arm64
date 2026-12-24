@@ -17,8 +17,8 @@ constexpr float kLongest = 300;     // one clip; a signal that never stops is no
 constexpr float kPause = 1.0f;      // a gap this long ends a transmission
 constexpr size_t kBefore = ClipLog::kRate * 12 / 100;  // noticing a signal takes about this long
 constexpr size_t kAfter = ClipLog::kRate / 10;
-constexpr size_t kQueue = ClipLog::kRate * 60;         // the card is stuck: give up on new sound
-constexpr unsigned long long kSpare = 300000000;       // never fill the card beyond this
+constexpr size_t kQueue = ClipLog::kRate * 600;        // the disk is stuck: give up on new sound
+constexpr unsigned long long kSpare = 5000000000;      // never fill the disk beyond this
 
 void wav_header(std::FILE* f, uint32_t samples) {
     uint8_t h[44] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0};

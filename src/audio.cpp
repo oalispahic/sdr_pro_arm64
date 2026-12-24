@@ -84,6 +84,16 @@ bool AudioOut::start() {
     if (player_ >= 2) return false;
     int p[2];
     if (pipe(p)) return false;
+    if (native) {
+        fcntl(p[0], F_SETFD, FD_CLOEXEC);
+        player_native_ = native(p[0]);
+        if (!player_native_) {
+            ::close(p[1]);
+            return false;
+        }
+        begin(p[1], -1);
+        return true;
+    }
     const pid_t pid = fork();
     if (pid == 0) {
         dup2(p[0], 0);
@@ -101,11 +111,16 @@ bool AudioOut::start() {
         ::close(p[1]);
         return false;
     }
-    fcntl(p[1], F_SETFD, FD_CLOEXEC);  // blocking on purpose: the sound card sets the pace
+    begin(p[1], pid);
+    return true;
+}
+
+void AudioOut::begin(int fd, int pid) {
+    fcntl(fd, F_SETFD, FD_CLOEXEC);  // blocking on purpose: the sound card sets the pace
 #ifdef F_SETPIPE_SZ
-    fcntl(p[1], F_SETPIPE_SZ, 16384);  // 85 ms; more only adds delay
+    fcntl(fd, F_SETPIPE_SZ, 16384);  // 85 ms; more only adds delay
 #endif
-    fd_ = p[1];
+    fd_ = fd;
     pid_ = pid;
     written_ = 0;
     opened_ = 0;
@@ -117,7 +132,6 @@ bool AudioOut::start() {
     stretch_.reset();
     running_ = true;
     thread_ = std::thread([this] { pour(); });
-    return true;
 }
 
 Stretch::Stretch() : table_(static_cast<size_t>((kPhases + 1) * kTaps)) {
@@ -267,6 +281,7 @@ void AudioOut::stop() {
     }
     cv_.notify_all();
     if (pid_ > 0) kill(pid_, SIGTERM);  // ends a write that is waiting for room
+    player_native_.reset();             // and so does this
     if (thread_.joinable()) thread_.join();
     if (fd_ >= 0) ::close(fd_);
     fd_ = -1;
@@ -301,7 +316,7 @@ void AudioOut::write(std::vector<float>& l, std::vector<float>& r, float gain, b
 
 void AudioOut::write(std::vector<float>& l, std::vector<float>& r, float gain) {
     reap();
-    if (pid_ <= 0) {
+    if (!working()) {
         if (retry_-- > 0 || !start()) {
             if (retry_ <= 0) {
                 retry_ = 700;  // about ten seconds of blocks

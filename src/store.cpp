@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 
 #include "bandplan.h"
+#include "source.h"
 
 namespace {
 // Write to a second file and swap, so a crash never leaves half a file.
@@ -34,7 +35,7 @@ void Store::load() {
         const std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         const double d = std::atof(v.c_str());
         const int i = static_cast<int>(d);
-        if (k == "freq" && d >= 50e6 && d <= 948e6) settings.freq = d;
+        if (k == "freq" && d >= Source::kLowest && d <= Source::kHighest) settings.freq = d;
         else if (k == "mode") mode_from_name(v, settings.mode);
         else if (k == "width") settings.width = std::clamp(i, 0, 2);
         else if (k == "step" && d >= 10 && d <= 10e6) settings.step = d;
@@ -48,7 +49,7 @@ void Store::load() {
         else if (k == "clean") settings.clean = std::clamp(i, 0, 3);
         else if (k == "clips") settings.clips = i != 0;
         else if (k == "skip_dmr") settings.skip_dmr = i != 0;
-        else if (k == "watch" && (d == 0 || (d >= 50e6 && d <= 948e6))) settings.watch = d;
+        else if (k == "watch" && (d == 0 || (d >= Source::kLowest && d <= Source::kHighest))) settings.watch = d;
         else if (k == "watch_mode") mode_from_name(v, settings.watch_mode);
         else if (k == "auto_ppm") settings.auto_ppm = i != 0;
         else if (k == "gsm") settings.gsm = d >= 935e6 && d <= 948e6 ? d : 0;
@@ -70,7 +71,7 @@ void Store::load() {
                 n = n.substr(0, tab);
             }
             x.name = n;
-            if (x.freq >= 50e6 && x.freq <= 948e6) bookmarks.push_back(x);
+            if (x.freq >= Source::kLowest && x.freq <= Source::kHighest) bookmarks.push_back(x);
         }
     }
     std::ifstream sc(dir_ + "/scan.csv");
@@ -78,7 +79,7 @@ void Store::load() {
         while (std::getline(sc, line)) {
             SavedHit h{};
             int tag = 0;
-            if (std::sscanf(line.c_str(), "%lf,%f,%f,%d,%d", &h.freq, &h.bandwidth, &h.best, &h.seen, &tag) == 5 && h.freq >= 50e6 && h.freq <= 948e6) {
+            if (std::sscanf(line.c_str(), "%lf,%f,%f,%d,%d", &h.freq, &h.bandwidth, &h.best, &h.seen, &tag) == 5 && h.freq >= Source::kLowest && h.freq <= Source::kHighest) {
                 h.tag = static_cast<Tag>(std::clamp(tag, 0, static_cast<int>(Tag::Count) - 1));
                 scan.hits.push_back(h);
             }
@@ -96,7 +97,7 @@ void Store::load() {
         if (!std::getline(in, cell, ',')) continue;
         a.freq = std::atof(cell.c_str());
         while (std::getline(in, cell, ',')) v.push_back(std::atol(cell.c_str()));
-        if (v.size() != 48 || a.freq < 50e6 || a.freq > 948e6) continue;
+        if (v.size() != 48 || a.freq < Source::kLowest || a.freq > Source::kHighest) continue;
         for (int h = 0; h < 24; ++h) {
             a.looks[h] = static_cast<uint16_t>(std::clamp(v[h], 0L, 65535L));
             a.busy[h] = static_cast<uint16_t>(std::clamp(v[24 + h], 0L, static_cast<long>(a.looks[h])));
@@ -108,7 +109,7 @@ void Store::load() {
         const size_t sp = line.find(' ');
         if (sp == std::string::npos) continue;
         const double f = std::atof(line.c_str() + sp + 1);
-        if (f < 50e6 || f > 948e6) continue;
+        if (f < Source::kLowest || f > Source::kHighest) continue;
         if (line.compare(0, sp, "skip") == 0) scan_list.skip.push_back(f);
         else if (line.compare(0, sp, "priority") == 0) scan_list.priority = f;
     }
@@ -185,7 +186,7 @@ bool Store::note(double f, float bw, float snr) {
             e.best = std::max(e.best, snr);
             return false;
         }
-    if (log.size() >= 5000)
+    if (log.size() >= 50000)
         log.erase(std::min_element(log.begin(), log.end(), [](const LogEntry& a, const LogEntry& b) { return a.last < b.last; }));
     log.push_back({f, bw, snr, 1, now, now});
     return true;
@@ -196,7 +197,7 @@ void Store::note_activity(double f, bool busy) {
     const int hour = std::localtime(&now)->tm_hour;
     auto at = std::find_if(activity.begin(), activity.end(), [&](const Activity& a) { return std::fabs(a.freq - f) < 2e3; });
     if (at == activity.end()) {
-        if (activity.size() >= 600)  // forget the channel looked at least
+        if (activity.size() >= 6000)  // forget the channel looked at least
             activity.erase(std::min_element(activity.begin(), activity.end(), [](const Activity& a, const Activity& b) { return a.total() < b.total(); }));
         activity.push_back({});
         at = activity.end() - 1;

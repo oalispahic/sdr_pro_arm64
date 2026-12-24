@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -70,8 +71,16 @@ private:
     double at_{0};  // how far the next output is past the newest complete position
 };
 
+// Plays what comes down a pipe, 48 kHz 16-bit stereo, inside this program.
+struct NativePlayer {
+    virtual ~NativePlayer() = default;  // stops, and closes the pipe
+};
+
 class AudioOut {
 public:
+    // Set once at the start to play through the computer's own sound system in place of a
+    // child process. It takes over the reading end of the pipe.
+    static inline std::unique_ptr<NativePlayer> (*native)(int read_fd) = nullptr;
     static constexpr long kPipe = 4096;         // frames the player's pipe holds: two PipeWire cycles
     static constexpr long kGoal = kPipe + 5760; // the reserve: the pipe and 120 ms in the ring
 
@@ -81,7 +90,7 @@ public:
     void write(std::vector<float>& l, std::vector<float>& r, float gain, bool level, bool signal);
     Leveller& leveller() { return level_; }
     void stop();
-    bool working() const { return pid_ > 0; }
+    bool working() const { return pid_ > 0 || player_native_; }
     long dropped() const { return dropped_; }  // frames thrown away: the sound card was too far behind
     long gaps() const { return gaps_; }        // times the radio had nothing to play and silence went out
     long buffered() const;                     // frames waiting to be played, the pipe included
@@ -89,12 +98,14 @@ public:
 
 private:
     bool start();
+    void begin(int fd, int pid);
     void pour();   // the writer thread
     void reap();   // notice the player quitting, and move on to the next one
     long piped() const;                        // frames the player has not taken yet
     long held() const;                         // frames in the ring; call with the lock
     int fd_{-1};
     int pid_{-1};
+    std::unique_ptr<NativePlayer> player_native_;
     int player_{0};
     std::atomic<long> written_{0};
     long retry_{0};

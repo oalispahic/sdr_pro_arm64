@@ -223,7 +223,7 @@ void put(const DmrKnown& k) {
             o = k;
             return;
         }
-    if (list.size() >= 500) list.erase(std::min_element(list.begin(), list.end(), [](const DmrKnown& a, const DmrKnown& b) { return a.heard < b.heard; }));
+    if (list.size() >= 5000) list.erase(std::min_element(list.begin(), list.end(), [](const DmrKnown& a, const DmrKnown& b) { return a.heard < b.heard; }));
     list.push_back(k);
 }
 }  // namespace dmr_memory

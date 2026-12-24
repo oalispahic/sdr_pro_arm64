@@ -91,7 +91,7 @@ bool DmrGate::hold(double freq, bool dmr, bool signal, double dt) {
 
 Engine::Engine(Opener opener, bool audio) : opener_(std::move(opener)), audio_on_(audio) {
     stage1_.init(lowpass(71, 108e3f / static_cast<float>(kRate) + 0.012f), 10);
-    stage1_b_.init(lowpass(31, 108e3f / static_cast<float>(kRate) + 0.03f), 10);
+    stage1_b_.init(lowpass(71, 108e3f / static_cast<float>(kRate) + 0.012f), 10);
     win_wide_ = hann(kWide);
     win_narrow_ = hann(kNarrow);
     win_scan_ = hann(4096);
@@ -235,6 +235,11 @@ bool Engine::calibration(Calibration& out) {
 void Engine::log_to(ClipLog* log) {
     std::lock_guard<std::mutex> g(m_);
     clips_ = log;
+}
+
+void Engine::tap_to(SpectrumTap* tap) {
+    std::lock_guard<std::mutex> g(m_);
+    tap_ = tap;
 }
 
 void Engine::play(long id, std::vector<int16_t> pcm) {
@@ -504,8 +509,10 @@ void Engine::receive_b(double freq, bool look_for_dmr) {
 void Engine::listen() {
     Tuning t;
     std::string rec;
+    SpectrumTap* tap;
     {
         std::lock_guard<std::mutex> g(m_);
+        tap = tap_;
         t = want_;
         rec = record_path_;
     }
@@ -599,6 +606,7 @@ void Engine::listen() {
     }
 
     if (!next_block(block_)) return;
+    if (tap) tap->feed(block_.data(), block_.size(), centre_);
     const double began = seconds();
 
     // The picture of the whole window is the most expensive thing here, so it is the first
@@ -901,7 +909,7 @@ void Engine::publish_spectrum() {
     if (!messages_.empty()) {
         snap_.messages.insert(snap_.messages.end(), messages_.begin(), messages_.end());
         messages_.clear();
-        if (snap_.messages.size() > 60) snap_.messages.erase(snap_.messages.begin(), snap_.messages.end() - 60);
+        if (snap_.messages.size() > 1000) snap_.messages.erase(snap_.messages.begin(), snap_.messages.end() - 1000);
     }
     snap_.freq_error = demod_.freq_error();
     snap_.clipping = clipping_;
@@ -997,7 +1005,7 @@ void Engine::merge_hits(const std::vector<Detection>& found) {
         for (ScanHit& h : hits_)
             if (!h.wide && std::fabs(h.freq - d.freq) < reach && (!match || std::fabs(h.freq - d.freq) < std::fabs(match->freq - d.freq))) match = &h;
         if (!match) {
-            if (hits_.size() >= 400) continue;
+            if (hits_.size() >= 4000) continue;
             hits_.push_back({next_id_++, d.freq, d.bandwidth, d.snr, d.snr, 1, Tag::None, pass_, pass_, false});
             continue;
         }

@@ -20,6 +20,12 @@
 #include "meteor.h"
 #include "source.h"
 
+// Gets every block of samples while listening, for a finer picture than the engine's own.
+struct SpectrumTap {
+    virtual ~SpectrumTap() = default;
+    virtual void feed(const cf* x, size_t n, double centre) = 0;  // radio thread: must not wait
+};
+
 struct Tuning {
     double freq{100e6};
     Mode mode{Mode::WFM};
@@ -155,7 +161,7 @@ private:
 class Engine {
 public:
     using Opener = std::function<std::unique_ptr<Source>(std::string&)>;
-    static constexpr int kWide = 8192, kNarrow = 2048, kPano = 308;
+    static constexpr int kWide = 8192, kNarrow = 2048, kPano = 1536;
 
     Engine(Opener opener, bool audio);
     ~Engine();
@@ -191,6 +197,7 @@ public:
     bool calibration(Calibration& out);  // once, when a measurement is done
     // The transmission log. Set once, before anything is played; it must outlive the engine.
     void log_to(ClipLog* log);
+    void tap_to(SpectrumTap* tap);  // the same goes for this
     // Plays a clip in place of the radio, which goes on receiving meanwhile.
     void play(long id, std::vector<int16_t> pcm);
     void stop_playing();
@@ -290,6 +297,7 @@ private:
     bool dmr_pause_{false};     // a known DMR channel between calls: nothing to record
     bool blank_b_{false};
     ClipLog* clips_{nullptr};          // set with the lock
+    SpectrumTap* tap_{nullptr};        // and this
     std::vector<int16_t> play_pcm_;    // these three with the lock
     long play_id_{0};
     int play_serial_{0};

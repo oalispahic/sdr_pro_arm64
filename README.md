@@ -1,22 +1,34 @@
 <p align="center"><img src="assets/logo.svg" width="140" alt="SDR Pro logo"></p>
 
-# SDR Pro
+# SDR Pro for Apple silicon
 
-Explore the radio spectrum on the M5Stack Cardputer Zero with a USB RTL-SDR stick. It shows what is on the air,
-finds signals by itself, says what they probably are, and lets you listen.
+Explore the radio spectrum on a Mac with a USB RTL-SDR stick. It shows what is on the air, finds signals by itself,
+says what they probably are, and lets you listen. This is the native Mac version of
+[danko2609/sdr_pro](https://github.com/danko2609/sdr_pro), which was made for the M5Stack Cardputer Zero: the same
+radio code, compiled for the M chips, under an interface made for a large screen.
+
+![Listening](docs/mac/listen.png)
 
 | | |
 |---|---|
-| ![Explore](docs/screenshots/explore.png) | ![Identify](docs/screenshots/identify.png) |
-| ![Discover](docs/screenshots/discover.png) | ![Whole range](docs/screenshots/whole.png) |
-| ![Bands](docs/screenshots/bands.png) | ![A digital radio signal](docs/screenshots/dmr.png) |
+| ![Discover](docs/mac/discover.png) | ![Dual watch](docs/mac/dual.png) |
 
-Screenshots are from a Cardputer Zero with its antenna connected.
+Pictures are of the simulated receiver.
+
+## Getting started
+
+```bash
+brew install librtlsdr
+./sdr run
+```
+
+`./sdr run --sim` opens it with a simulated receiver, without a dongle. `./sdr install` puts it in Applications.
+It needs an Apple silicon Mac and Xcode's command line tools. The app is made for the macOS version it is built on.
 
 ## What it does
 
 - **Explore**: live spectrum and waterfall, with markers over the signals in view.
-- **Discover**: sweeps one band, or 50 to 948 MHz in about a minute, and lists what it finds. New signals are marked,
+- **Discover**: sweeps one band, or everything the dongle reaches in a minute or two, and lists what it finds. New signals are marked,
   and each shows how often it was on the air.
 - **Identify**: measures width, modulation, symbol rate and tones, then names the likely signal and says why,
   and marks it as open, coded or encrypted.
@@ -81,33 +93,63 @@ Options has a switch, *DMR while watching*, to include it.
 
 Esc goes back. Holding it closes the app.
 
+On the Mac also: click the spectrum to tune to what is there, drag to tune along, scroll to step, pinch (or ⌥ scroll) to
+zoom, and scroll over a digit of the frequency to change it.
+
 ## Receiver
 
-Built for and tested with a Realtek RTL2832U stick with a Fitipower FC0012 tuner (`0bda:2832`). The app reads it
-through the Linux driver (`/dev/swradio0`), so nothing has to be installed on the Cardputer.
+Every RTL2832U dongle that librtlsdr knows should work: tuners R820T, R820T2, R860, R828D, E4000, FC0012, FC0013 and
+FC2580, the RTL-SDR Blog V3 and V4 included. The app takes over the range of the tuner it finds.
 
-- It only receives.
-- The app covers 50 to 948 MHz and shows 2 MHz at a time. Shortwave, 1090 MHz aircraft data, Wi-Fi and Bluetooth are out of reach.
-- The driver sets the gain by itself.
+- It only receives, and shows 2.4 MHz at a time.
+- Gain is automatic, or by hand under the receiver's name at the bottom left. The FC0012 and FC2580 have no automatic
+  gain of their own, so the app does it for them.
+- *Short wave input* listens below 24 MHz on dongles made for it (Blog V3). A Blog V4 does that by itself.
+- *Power the antenna* sends 4.5 V up the cable for an amplifier. It is always off when the app starts.
+- Only one app can use the dongle at a time.
 - Its crystal is a little off and drifts as it warms. The app measures that on GSM 900 phone masts (935 to 948 MHz)
   and corrects for it. Where there are none, Options can take the correction from a strong FM station.
-- The stick makes some false lines of its own. The app hides the known ones and shows **NOISY** when nearby
-  electronics fill the view. Moving the antenna away from the Cardputer helps.
-- Only openly coded signals are decoded. Anything encrypted, such as TETRA, phone networks or encrypted DMR,
-  is labelled as such and left alone: without the key it cannot be read, by this app or any other.
-- Callsigns come from a copy of the RadioID.net list made when the app is built. To use a newer one, put
-  RadioID.net's `user.csv` or a Pi-Star `DMRIds.dat` in the app's data folder.
+- Only openly coded signals are decoded. Anything encrypted is labelled as such and left alone.
 - Rules on what you may listen to and pass on differ by country.
+
+**Not yet tried with a real dongle.** The USB part is tested against a pretend one. Worth checking on the first run:
+that it opens, the gain, tuning quickly around, unplugging and plugging in again, and a long evening of sound.
+
+Bookmarks, recordings, pictures and the transmission log are in `~/Library/Application Support/SDR Pro`. Callsigns
+come from a copy of the RadioID.net list made when the app is first built; a newer `user.csv` in that folder wins.
+
+## What is different from the Cardputer
+
+| | Cardputer | Mac |
+|---|---|---|
+| Spectrum and waterfall | 293 Hz steps, 320 columns | 37 Hz steps, drawn by the graphics chip |
+| Range | 50 to 948 MHz | whatever the tuner reaches, up to 500 kHz to 2.2 GHz |
+| Transmission log | 300 clips, 200 MB | 3000 clips, 2 GB |
+| SSTV pictures | 320 wide | 640 wide |
+| DMR speech | quickest setting | best setting |
+| Bookmark scan | 320 ms a channel | 200 ms |
+
+## Updating from the original
+
+```bash
+./sdr update --check   # what is new, and what it touches
+./sdr update           # merge it, adapt, build, test, commit
+```
+
+The radio code comes over as it is; Cardputer-only files stay out. New options, help lines, bands and decoders show up by
+themselves. When a screen has changed or something clashes, Claude Code, if installed, is asked to bring the Mac
+interface in line. Nothing is committed before it builds and passes every test, and nothing is pushed.
 
 ## Building
 
 ```bash
-./build.sh test     # tests, on this computer
-./build.sh native   # the app with a simulated receiver: build/sdr_pro --sim
-spkg build --docker # the .spkg package for the Cardputer
+./sdr build   # build/SDR Pro.app
+./sdr test    # all tests, side by side
 ```
 
-It is plain C++17 (and mbelib and RNNoise, in C) with no other libraries, in one static program. The design is described in [docs/DESIGN.md](docs/DESIGN.md).
+How it is put together is in [CLAUDE.md](CLAUDE.md), and how the radio works in [docs/DESIGN.md](docs/DESIGN.md).
+
+The app contains librtlsdr (GPL 2 or later) and libusb (LGPL 2.1), so a built app handed to others falls under the GPL.
 
 The Meteor-M picture decoding is dbdexter-dev's meteor_demod and meteor_decode (MIT), in [src/meteor](src/meteor).
 

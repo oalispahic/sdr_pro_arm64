@@ -95,6 +95,7 @@ const std::vector<Band>& bands() {
          "A dedicated mobile network for trains, with towers strung along the railway lines. If you live near a line you will see it; if you do not, you will not. Encrypted like any phone network."},
         {"Phones 800 and 900", "Mobile networks", 832e6, 862e6, Mode::WFM, 5e6, 9e6, 0, true, "Phones talking to towers. Yours shows up when it sends.",
          "This is the direction phones transmit in, rather than towers. Hold your own phone near the antenna and watch: when it checks in with the network a short, narrow burst appears. It is the easiest way to see that your pocket contains a radio transmitter."},
+#include "bands_wide.inc"
     };
     return b;
 }
@@ -180,7 +181,7 @@ const std::vector<KnownFreq>& known_freqs() {
 }
 
 const Band& band_at(double f) {
-    static const Band other = {"Other services", "Other", 47e6, 950e6, Mode::NFM, 12.5e3, 15e3, 0, false,
+    static const Band other = {"Other services", "Other", Source::kLowest, Source::kHighest, Mode::NFM, 12.5e3, 15e3, 0, false,
                                "No common public use listed here."};
     // Overlapping entries: the narrowest one says the most.
     const Band* best = nullptr;

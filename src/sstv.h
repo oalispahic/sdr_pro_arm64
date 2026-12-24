@@ -12,7 +12,7 @@
 
 // A picture that fills in while it is received. The radio thread writes lines; the screen reads.
 struct Picture {
-    static constexpr int kWidth = 320;  // wider modes are halved, which is all the screen shows
+    static constexpr int kWidth = 640;  // the widest modes, whole; narrower ones are drawn twice as wide
     std::string mode;
     int height{0};
     float aspect{0.75f};  // height over width as it was sent

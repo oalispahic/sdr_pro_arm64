@@ -21,7 +21,9 @@ void Picture::set_row(int y, const std::vector<uint8_t>& rgb) {
 
 bool save_bmp(const std::string& path, const Picture& p) {
     const std::vector<uint8_t> rgb = p.copy();
-    const int w = Picture::kWidth, h = p.height, row = (w * 3 + 3) & ~3;
+    // Pictures sent 320 wide are stored twice as wide, so their lines are doubled to keep the shape.
+    const int twice = p.height <= 256 ? 2 : 1;
+    const int w = Picture::kWidth, h = p.height * twice, row = (w * 3 + 3) & ~3;
     if (h <= 0) return false;
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
@@ -42,7 +44,7 @@ bool save_bmp(const std::string& path, const Picture& p) {
     std::vector<uint8_t> line(static_cast<size_t>(row), 0);
     for (int y = h - 1; y >= 0 && ok; --y) {  // bottom row first, blue green red
         for (int x = 0; x < w; ++x) {
-            const size_t at = (static_cast<size_t>(y) * w + x) * 3;
+            const size_t at = (static_cast<size_t>(y / twice) * w + x) * 3;
             const bool have = at + 2 < rgb.size();
             line[x * 3] = have ? rgb[at + 2] : 0;
             line[x * 3 + 1] = have ? rgb[at + 1] : 0;
@@ -223,11 +225,12 @@ void SstvDecoder::line() {
     const double scale = line_len_ / (m.line * kMs);  // the sender's clock against ours
     auto channel = [&](int c, std::vector<float>& out) {
         out.resize(Picture::kWidth);
-        for (int x = 0; x < Picture::kWidth; ++x) {
+        const int wide = std::max(1, Picture::kWidth / m.width);  // how many of ours to one that was sent
+        for (int x = 0; x < Picture::kWidth; x += wide) {
             const double a = start + (m.at[c] + m.len[c] * x / Picture::kWidth) * kMs * scale;
-            const double b = start + (m.at[c] + m.len[c] * (x + 1) / Picture::kWidth) * kMs * scale;
+            const double b = start + (m.at[c] + m.len[c] * (x + wide) / Picture::kWidth) * kMs * scale;
             const long ia = std::lround(a), ib = std::max(ia + 1, std::lround(b));
-            out[x] = level(mean(ia, ib));
+            std::fill_n(out.begin() + x, wide, level(mean(ia, ib)));
         }
     };
     std::vector<uint8_t> row(Picture::kWidth * 3);

@@ -216,7 +216,7 @@ void DmrVoice::sound(const Frame& f) {
         ++bad_;
         errs2 = 4;  // mbelib then goes on with the last sound, three times at most
     }
-    if (good || bad_ <= 3) mbe_processAmbe2450Dataf(out, &errs, &errs2, why, last_, &p_->cur, &p_->prev, &p_->enhanced, 3);
+    if (good || bad_ <= 3) mbe_processAmbe2450Dataf(out, &errs, &errs2, why, last_, &p_->cur, &p_->prev, &p_->enhanced, 16);
     else if (bad_ == 4) mbe_initMbeParms(&p_->cur, &p_->prev, &p_->enhanced);
     if (!good)
         for (int i = 0; i < 160; ++i) out[i] *= std::max(0.f, 1 - (static_cast<float>(bad_ - 1) + static_cast<float>(i) / 160) / 3);

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""SDR Pro for Apple silicon.
+
+  ./sdr build     builds "build/SDR Pro.app"
+  ./sdr run       builds and opens it (./sdr run --sim: with a simulated receiver, no dongle needed)
+  ./sdr install   builds it and puts it in Applications
+  ./sdr test      builds and runs all the tests
+  ./sdr update    takes over what is new in the original project, checks it and rebuilds
+                  (./sdr update --help says more)
+
+Only what has changed is compiled. Needs Xcode's command line tools and `brew install librtlsdr`.
+"""
+import concurrent.futures as cf
+import glob, hashlib, json, os, plistlib, re, shutil, subprocess, sys, time
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+os.chdir(ROOT)
+APP = "build/SDR Pro.app"
+FAST = ["-O3", "-ffast-math"]
+WARN = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Wno-unused-private-field"]
+CPU = ["-arch", "arm64", "-mcpu=apple-m1"]
+# Compiled into Radio.mm, or for the Cardputer only. Everything else in src/ is picked up by itself.
+NOT_ALONE = {"src/ui.cpp", "src/main.cpp", "src/platform.cpp", "src/keep_awake.cpp", "src/source_v4l2.cpp"}
+FRAMEWORKS = ["AppKit", "SwiftUI", "Metal", "QuartzCore", "Accelerate", "AudioToolbox", "CoreAudio", "IOKit", "CoreFoundation", "Security"]
+
+
+def fail(text):
+    sys.exit("\n" + text)
+
+
+def out(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
+def brew(name):
+    for base in (os.environ.get("HOMEBREW_PREFIX"), "/opt/homebrew", "/usr/local"):
+        if base and os.path.isdir(f"{base}/opt/{name}"):
+            return f"{base}/opt/{name}"
+    fail(f"{name} is missing. Install it with:  brew install {name}")
+
+
+def target():
+    # The Homebrew libraries are built for the macOS they are installed on, so the app is as well.
+    return out("sw_vers", "-productVersion").split(".")[0] + ".0"
+
+
+def c_includes(f):
+    if f.startswith("src/meteor/demod"):
+        return ["-Isrc/meteor/demod", "-Isrc/meteor/demod/dsp"]
+    if f.startswith("src/meteor"):
+        return ["-Isrc/meteor", "-Isrc/meteor/decode"] + [f"-I{d}" for d in sorted(glob.glob("src/meteor/decode/*/"))]
+    return []
+
+
+class Build:
+    def __init__(self):
+        if os.uname().machine != "arm64":
+            fail("This builds on Apple silicon.")
+        self.rtl, self.usb = brew("librtlsdr"), brew("libusb")
+        self.min = f"-mmacosx-version-min={target()}"
+        self.inc = ["-Isrc", "-Imac/core", "-Ibuild/gen", f"-I{self.rtl}/include"]
+        os.makedirs("build/obj", exist_ok=True)
+        os.makedirs("build/gen", exist_ok=True)
+
+    def tables(self):
+        r = subprocess.run([sys.executable, "mac/tools/ui_tables.py", "src/ui.cpp", "build/gen/ui_tables.inc"])
+        if r.returncode:
+            fail("The options or help tables in src/ui.cpp have a new shape: see mac/tools/ui_tables.py.")
+
+    def flags(self, f):
+        if f.endswith(".c"):
+            if "rnnoise" in f:
+                return ["-O3", "-w"]
+            return ["-O2", "-w", "-DNDEBUG"] + (["-std=gnu99"] if "meteor" in f else []) + c_includes(f)
+        if f.endswith(".mm"):
+            return ["-std=c++20", "-fobjc-arc"] + FAST + WARN + ["-Wno-unused-but-set-variable"] + self.inc
+        return ["-std=c++20"] + FAST + WARN + self.inc
+
+    def compile(self, f, extra=()):
+        """Compiles one file if it or anything it includes has changed. (object, error text)"""
+        o = "build/obj/" + re.sub(r"[/.]", "_", f) + ".o"
+        cmd = ["clang" if f.endswith(".c") else "clang++"] + CPU + [self.min] + self.flags(f) + list(extra) + ["-MMD", "-MF", o + ".dep", "-c", f, "-o", o]
+        key = hashlib.sha1(" ".join(cmd).encode()).hexdigest()
+        try:
+            deps = open(o + ".dep").read().replace("\\\n", " ").split(": ", 1)[1]
+            deps = [d.replace("\\ ", " ") for d in re.split(r"(?<!\\)\s+", deps.strip())]
+            if open(o + ".key").read() == key and os.path.getsize(o) and max(os.path.getmtime(d) for d in deps) < os.path.getmtime(o):
+                return o, ""
+        except (OSError, IndexError, ValueError):
+            pass
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            if os.path.exists(o):
+                os.remove(o)
+            return o, r.stderr
+        open(o + ".key", "w").write(key)
+        if r.stderr.strip():
+            print(r.stderr.strip())
+        return o, ""
+
+    def objects(self, files):
+        with cf.ThreadPoolExecutor(os.cpu_count()) as pool:
+            done = list(pool.map(self.compile, files))
+        bad = [e for _, e in done if e]
+        if bad:
+            fail("\n".join(bad) + "\nThe build failed.")
+        return [o for o, _ in done]
+
+    def core(self):
+        files = [f for f in glob.glob("src/*.cpp") if f not in NOT_ALONE] + glob.glob("mac/core/*.cpp")
+        for d in ("src", "third_party"):
+            files += glob.glob(d + "/**/*.c", recursive=True)
+        return sorted(files)
+
+    def link_flags(self):
+        flags = [f"{self.rtl}/lib/librtlsdr.a", f"{self.usb}/lib/libusb-1.0.a", "-lc++", "-lobjc"]
+        for f in FRAMEWORKS:
+            flags += ["-framework", f]
+        return flags
+
+    def app(self):
+        self.tables()
+        objects = self.objects(self.core() + ["mac/app/Radio.mm"])
+        swift = sorted(glob.glob("mac/app/*.swift"))
+        exe = "build/sdr_pro"
+        newest = max(map(os.path.getmtime, swift + objects + ["mac/app/Radio.h", "sdr"]))
+        if not os.path.exists(exe) or os.path.getmtime(exe) < newest:
+            cmd = ["swiftc", "-O", "-wmo", "-swift-version", "5", "-parse-as-library", "-target", f"arm64-apple-macosx{target()}",
+                   "-import-objc-header", "mac/app/Radio.h", "-module-name", "SDRPro", "-o", exe] + swift + objects + self.link_flags()
+            if subprocess.run(cmd).returncode:
+                fail("The build failed.")
+        self.bundle(exe)
+
+    def bundle(self, exe):
+        shutil.rmtree(APP, ignore_errors=True)
+        os.makedirs(APP + "/Contents/MacOS")
+        res = APP + "/Contents/Resources"
+        os.makedirs(res)
+        shutil.copy2(exe, APP + "/Contents/MacOS/SDR Pro")
+        version, commit = version_now()
+        plist = {
+            "CFBundleName": "SDR Pro", "CFBundleDisplayName": "SDR Pro", "CFBundleIdentifier": "io.github.oalispahic.sdrpro",
+            "CFBundleExecutable": "SDR Pro", "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleShortVersionString": version, "CFBundleVersion": commit, "CFBundleIconFile": "AppIcon",
+            "LSMinimumSystemVersion": target(), "LSApplicationCategoryType": "public.app-category.utilities",
+            "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication", "LSArchitecturePriority": ["arm64"],
+        }
+        with open(APP + "/Contents/Info.plist", "wb") as f:
+            plistlib.dump(plist, f)
+        icon = "build/AppIcon.icns"
+        made_from = ["assets/logo.svg", "mac/tools/icon.swift"]
+        if not os.path.exists(icon) or os.path.getmtime(icon) < max(map(os.path.getmtime, made_from)):
+            if subprocess.run(["swift", "mac/tools/icon.swift", "assets/logo.svg", "build/AppIcon.iconset"]).returncode == 0:
+                subprocess.run(["iconutil", "-c", "icns", "build/AppIcon.iconset", "-o", icon])
+        if os.path.exists(icon):
+            shutil.copy(icon, res)
+        ids = "build/vendor/dmrids.txt"
+        if not os.path.exists(ids):
+            os.makedirs("build/vendor", exist_ok=True)
+            print("Fetching the list of DMR callsigns (once)...")
+            if subprocess.run(["sh", "tools/dmr_ids.sh", ids]).returncode:
+                print("No list this time. The app works without it.")
+                if os.path.exists(ids):
+                    os.remove(ids)
+        if os.path.exists(ids):
+            shutil.copy(ids, res)
+        for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
+            if os.path.exists(name):
+                shutil.copy(name, res)
+        subprocess.run(["codesign", "--force", "--sign", "-", APP], check=True, capture_output=True)
+        print("Built", APP, version)
+
+    def tests(self, only=""):
+        """The original's tests, each on its own and side by side, and the Mac's own."""
+        self.tables()
+        text = open("tests/test_main.cpp").read()
+        body = text[text.index("int main("):]
+        calls = re.findall(r"^    ((?:test_|check_)\w+\(.*\));", body, re.M)
+        gen = ['#define main original_main', '#include "../../tests/test_main.cpp"', "#undef main",
+               "int main(int argc, char** argv) {",
+               '    if (const char* at = std::strrchr(argv[0], \'/\'); !std::strcmp(at ? at + 1 : argv[0], "pw-cat")) return fake_player();',
+               "    std::signal(SIGPIPE, SIG_IGN);", "    switch (argc > 1 ? std::atoi(argv[1]) : -1) {"]
+        gen += [f"        case {i}: {c}; break;" for i, c in enumerate(calls)]
+        gen += ["        default: return 2;", "    }", "    return failures != 0;", "}", ""]
+        path = "build/gen/tests.cpp"
+        if not os.path.exists(path) or open(path).read() != "\n".join(gen):
+            open(path, "w").write("\n".join(gen))
+        core = [f for f in self.core() if not f.endswith("rtlsdr_source.cpp")]
+        made = self.objects(core + ["mac/core/rtlsdr_source.cpp", "mac/tests/test_mac.cpp", path])
+        objects, rtl, mac, original = made[:-3], *made[-3:]
+        frameworks = [x for f in ("Accelerate", "AudioToolbox", "CoreAudio", "CoreFoundation") for x in ("-framework", f)]
+        for exe, parts in (("build/tests", [original]), ("build/tests_mac", [rtl, mac])):
+            subprocess.run(["clang++", *CPU, self.min, "-o", exe, *objects, *parts, *frameworks], check=True)
+        jobs = [(c, ["build/tests", str(i)]) for i, c in enumerate(calls)]
+        jobs += [("mac: " + n, ["build/tests_mac", n]) for n in out("build/tests_mac").split()]
+        jobs = [j for j in jobs if only in j[0]]
+
+        def run(job):
+            name, cmd = job
+            place = "build/testing/" + re.sub(r"\W+", "_", name)
+            shutil.rmtree(place, ignore_errors=True)
+            os.makedirs(place)
+            start = time.time()
+            r = subprocess.run([os.path.abspath(cmd[0]), *cmd[1:]], cwd=place, capture_output=True, text=True)
+            return name, r, time.time() - start
+
+        bad = 0
+        # Some tests watch the clock, so a few cores are left free.
+        with cf.ThreadPoolExecutor(max(2, os.cpu_count() // 2)) as pool:
+            for f in cf.as_completed([pool.submit(run, j) for j in jobs]):
+                name, r, took = f.result()
+                print(f"{'ok    ' if r.returncode == 0 else 'FAILED'} {took:5.1f} s  {name}")
+                if r.returncode:
+                    bad += 1
+                    print((r.stdout + r.stderr)[-3000:])
+        print(f"\n{bad} of {len(jobs)} FAILED" if bad else f"\nall {len(jobs)} passed")
+        return bad == 0
+
+
+def version_now():
+    v = "0"
+    try:
+        v = open("mac/VERSION").read().strip()
+    except OSError:
+        pass
+    return v, out("git", "rev-list", "--count", "HEAD") or "1"
+
+
+def main():
+    what, rest = (sys.argv[1] if len(sys.argv) > 1 else "help"), sys.argv[2:]
+    if what == "build":
+        Build().app()
+    elif what == "run":
+        Build().app()
+        subprocess.run(["open", "-n", APP, "--args", *rest])
+    elif what == "install":
+        Build().app()
+        to = "/Applications/SDR Pro.app"
+        shutil.rmtree(to, ignore_errors=True)
+        shutil.copytree(APP, to, symlinks=True)
+        print("Installed", to)
+    elif what == "test":
+        sys.exit(0 if Build().tests(rest[0] if rest else "") else 1)
+    elif what == "update":
+        sys.exit(subprocess.run([sys.executable, "mac/tools/upstream.py", *rest]).returncode)
+    else:
+        print(__doc__.strip())
+        sys.exit(0 if what in ("help", "-h", "--help") else 2)
+
+
+if __name__ == "__main__":
+    main()

@@ -436,7 +436,7 @@ std::vector<Guess> identify(double freq, const Features& f) {
     if (f.kind == Kind::None) return out;
     const double at = freq + (f.bandwidth < 50e3f ? f.offset : 0);
     if (is_receiver_spur(at, f.bandwidth))
-        out.push_back({"Your receiver itself", "A thin line on a multiple of 4.8 MHz", "Clock noise from the SDR or the Cardputer. It is there without an antenna too. Skip it.", 90, Mode::NFM});
+        out.push_back({"Your receiver itself", "A thin line on a multiple of 4.8 MHz", "Clock noise from the SDR or the computer. It is there without an antenna too. Skip it.", 90, Mode::NFM});
 
     char why[160];
     for (const Profile& p : kProfiles) {

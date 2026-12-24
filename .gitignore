@@ -130,7 +130,6 @@ gmon.out
 # =========================
 .cache/
 .clangd
-*.plist
 
 # If you generate compile_commands.json in build dir, usually no need to ignore root one
 # Remove this line if you intentionally commit it:

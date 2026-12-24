@@ -31,8 +31,8 @@ struct Clip {
 class ClipLog {
 public:
     static constexpr int kRate = 16000;
-    static constexpr size_t kMost = 300;            // clips kept
-    static constexpr long long kBytes = 200000000;  // and their size, about an hour and three quarters
+    static constexpr size_t kMost = 3000;           // clips kept
+    static constexpr long long kBytes = 2000000000;  // and their size, about seventeen hours
 
     explicit ClipLog(std::string dir);
     ~ClipLog();

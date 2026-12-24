@@ -1,4 +1,4 @@
-// Tests for the radio code. Run with: ./build.sh test
+// Tests for the radio code. Run with: ./sdr test
 #include <chrono>
 #include <cmath>
 #include <csignal>
@@ -494,7 +494,7 @@ static double picture_error(const Picture& p) {
             if (x % 40 < 5 || x % 40 > 34) continue;
             double want[3];
             bars(x, y, p.height, want);
-            for (int i = 0; i < 3; ++i) err += std::fabs(px[(static_cast<size_t>(y) * 320 + x) * 3 + i] - want[i]), ++n;
+            for (int i = 0; i < 3; ++i) err += std::fabs(px[(static_cast<size_t>(y) * Picture::kWidth + x * Picture::kWidth / 320) * 3 + i] - want[i]), ++n;
         }
     return n ? err / static_cast<double>(n) : 999;
 }

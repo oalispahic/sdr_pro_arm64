@@ -88,7 +88,8 @@ std::string trim(std::string s) {
 
 int scroll_to(int row, int top, int visible) { return std::max(0, std::min(row, std::max(top, row - visible + 1))); }
 
-const Band kEverything = {"Whole range", "Everything", Source::kMin, Source::kMax, Mode::NFM, 12.5e3, 15e3, 0, false,
+Band kEverything = {  // its edges and note follow the receiver, see Ui::update
+                          "Whole range", "Everything", Source::kMin, Source::kMax, Mode::NFM, 12.5e3, 15e3, 0, false,
                           "Every frequency this receiver can reach, 50 to 948 MHz. One sweep takes about a minute."};
 
 int chip(Canvas& c, int x, int y, const std::string& s, Rgb fill, Rgb ink) {
@@ -207,7 +208,7 @@ void Ui::go(View v) {
 
 void Ui::tune(double f, bool follow_band) {
     if (f < Source::kMin || f > Source::kMax) {
-        toast("This receiver covers 50 to 948 MHz");
+        toast("This receiver covers " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g MHz", Source::kMax / 1e6));
         return;
     }
     if (follow_band && &band_at(f) != &band_at(focused())) {
@@ -380,6 +381,7 @@ void Ui::toggle_record() {
 }
 
 void Ui::start_discover(const Band* band, bool keep) {
+    if (band && (band->hi <= Source::kMin || band->lo >= Source::kMax)) return toast("This receiver can't reach " + std::string(band->name), 2400);
     scan_band_ = band;
     if (!keep) scan_pass_base_ = 0;
     if (!keep) {
@@ -423,6 +425,11 @@ bool Ui::update() {
     const uint64_t before = snap_.frame;
     const bool was = snap_.connected;
     eng_.snapshot(snap_);
+    if (kEverything.lo != Source::kMin || kEverything.hi != Source::kMax) {
+        static std::string note;
+        note = "Every frequency this receiver can reach, " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g", Source::kMax / 1e6) + " MHz. One sweep takes a minute or so.";
+        kEverything.lo = Source::kMin, kEverything.hi = Source::kMax, kEverything.note = note.c_str();
+    }
     const long now = millis();
     if (snap_.frame != before || snap_.connected != was) {
         dirty_ = true;
@@ -466,7 +473,7 @@ bool Ui::update() {
     if (filling && view_ == View::Messages) dirty_ = true;
     for (Message& m : eng_.take_messages()) {
         messages_.insert(messages_.begin(), m);
-        if (messages_.size() > 60) messages_.pop_back();
+        if (messages_.size() > 1000) messages_.pop_back();
         ++message_row_;
         ++unread_;
         if (view_ != View::Messages) toast(m.kind + ": " + m.from, 2200);
@@ -524,7 +531,7 @@ bool Ui::update() {
             set_.mode = h.wide ? Mode::WFM : band_at(h.freq).mode;
             set_.freq = std::round(h.freq);
             apply();
-            monitor_until_ = now + 320;  // long enough for the tuner to settle and the squelch to open
+            monitor_until_ = now + 200;  // long enough for the tuner to settle and the squelch to open
             dirty_ = true;
         }
     } else if (monitor_ && view_ != View::Discover) {
@@ -593,7 +600,7 @@ bool Ui::update() {
         dirty_ = true;
     }
     if ((entry_ != Entry::None || !snap_.connected || snap_.seeking) && now > animate_at_ + 250) dirty_ = true;
-    if (rec_path_.size() && snap_.rec_seconds > 1800) toggle_record();
+    if (rec_path_.size() && snap_.rec_seconds > 6 * 3600) toggle_record();
     if (dirty_) animate_at_ = now;
     const bool d = dirty_;
     dirty_ = false;
@@ -1749,14 +1756,14 @@ void Ui::draw_discover(Canvas& c) {
     else
         title(c, b.name, passes ? "sweep " + std::to_string(passes + 1) + "  " + std::to_string(hits_.size()) + " found" + (snap_.comb ? ", noisy" : "") : "first sweep");
 
-    constexpr int top = 23, h = 34, x0 = 6, w = Engine::kPano;
+    constexpr int top = 23, h = 34, x0 = 6, w = 308, per_col = Engine::kPano / w;
     c.rect(x0, top, w, h, kPanel);
     const double lo = snap_.scan_lo, hi = std::max(snap_.scan_hi, lo + 1);
-    if (pano_.size() == static_cast<size_t>(w)) {
+    if (pano_.size() == static_cast<size_t>(Engine::kPano)) {
         float m = 25;
         for (float v : pano_peak_) m = std::max(m, v);
         for (int i = 0; i < w; ++i) {
-            const int p = std::min(h, static_cast<int>(pano_peak_[i] / m * h)), n = std::min(h, static_cast<int>(pano_[i] / m * h));
+            const int p = std::min(h, static_cast<int>(pano_peak_[i * per_col] / m * h)), n = std::min(h, static_cast<int>(pano_[i * per_col] / m * h));
             for (int j = 0; j < p; ++j) c.px[(top + h - 1 - j) * Canvas::W + x0 + i] = heat(set_.palette, j < n ? 0.35f + 0.6f * static_cast<float>(j) / h : 0.2f);
         }
         const int at = x0 + static_cast<int>((snap_.scan_at - lo) / (hi - lo) * w);
@@ -1884,7 +1891,7 @@ void Ui::draw_options(Canvas& c) {
         "Measures the error now on the strongest GSM phone mast between 935 and 948 MHz. Takes about two seconds.",
         "Measures the error on a strong FM radio station and corrects it.",
         "Takes hiss, clicks and steady whistles out of NFM, AM and SSB. C changes it while listening.",
-        "Keeps what is said on NFM, AM and SSB, to play back with X. About 100 minutes, then the oldest go.",
+        "Keeps what is said on NFM, AM and SSB, to play back with X. About 17 hours, then the oldest go.",
     };
     title(c, "Options", snap_.connected ? snap_.device + (snap_.lost ? ", " + std::to_string(snap_.lost) + " gaps" : "") : "no receiver");
     constexpr int rows = 6, row_h = 17;
@@ -2113,7 +2120,7 @@ void Ui::draw_entry(Canvas& c) {
         return;
     }
     const bool freq = entry_ == Entry::Frequency;
-    c.text(font_small, 32, 51, freq ? "Go to frequency, 50 to 948 MHz" : "Name this bookmark", kDim);
+    c.text(font_small, 32, 51, freq ? "Go to frequency, " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g MHz", Source::kMax / 1e6) : "Name this bookmark", kDim);
     const bool blink = millis() / 400 % 2;
     int x;
     if (freq) {
@@ -2131,8 +2138,7 @@ void Ui::draw_missing(Canvas& c) {
     c.rect(0, 39, Canvas::W, kHintY - 39, kInk);
     c.text_centre(font_title, 160, 66, snap_.status.empty() ? "Starting the receiver" : "No receiver", kText);
     c.text_centre(font_small, 160, 88, Canvas::fit(font_small, snap_.status, 300), kDim);
-    // The sandbox only shows devices that were there when the app started.
-    if (!snap_.status.empty()) c.text_centre(font_small, 160, 104, "Plug it in again, then close and reopen SDR Pro", kDim);
+    if (!snap_.status.empty()) c.text_centre(font_small, 160, 104, "Plug it in and it starts by itself", kDim);
     const int at = static_cast<int>(millis() / 250 % 5);
     for (int i = 0; i < 5; ++i) c.rect(140 + i * 9, 126 - (i == at ? 4 : 0), 5, 5, i == at ? kAmber : kLine);
 }
@@ -2319,7 +2325,7 @@ void Ui::scanner_step(long now) {
     set_.freq = b.freq;
     set_.mode = b.mode;
     apply();
-    scanner_until_ = now + 320;  // long enough for the tuner to settle and the squelch to open
+    scanner_until_ = now + 200;  // long enough for the tuner to settle and the squelch to open
     dirty_ = true;
 }
 
