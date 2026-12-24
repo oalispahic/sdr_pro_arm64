@@ -852,6 +852,7 @@ static Key key_of(SDRKey k) {
 // ---- options and help
 
 - (NSArray<SDROption*>*)options { return _mac->options(); }
+- (NSInteger)pickedOption { return _mac->u.option_row_; }
 - (void)change:(NSInteger)row by:(NSInteger)d {
     _mac->u.option_row_ = static_cast<int>(row);
     _mac->u.option(static_cast<int>(row), static_cast<int>(d));

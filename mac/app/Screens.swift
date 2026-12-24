@@ -627,6 +627,7 @@ struct Options: View {
                         }
                         .frame(minHeight: 58, alignment: .top)
                     }
+                    .overlay { if o.row == radio.r.pickedOption { RoundedRectangle(cornerRadius: 10).stroke(Ink.amber.opacity(0.7)) } }
                 }
             }
             .padding(14)

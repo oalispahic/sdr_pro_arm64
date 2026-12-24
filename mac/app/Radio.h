@@ -197,6 +197,7 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 
 // ---- options and help
 @property(readonly) NSArray<SDROption *> *options;
+@property(readonly) NSInteger pickedOption;
 - (void)change:(NSInteger)row by:(NSInteger)direction;
 @property(readonly) NSArray<NSString *> *helpTitles;
 - (NSArray<SDRFact *> *)helpPage:(NSInteger)page;
