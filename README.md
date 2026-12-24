@@ -15,7 +15,25 @@ radio code, compiled for the M chips, under an interface made for a large screen
 
 Pictures are of the simulated receiver.
 
-## Getting started
+## Download
+
+**[Download SDR Pro for Mac](https://github.com/oalispahic/sdr_pro_arm64/releases/latest)**: take the `.dmg` file. It needs a Mac with Apple silicon
+(M1 or newer) and macOS 14 or newer. Nothing else has to be installed: the driver for the dongle is inside.
+
+1. Open the `.dmg` and drag SDR Pro onto Applications.
+2. Open SDR Pro. The first time, macOS says it can't check the app, because it isn't registered with Apple. Click **Done**, not *Move to Trash*.
+3. Open **System Settings**, then **Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to SDR Pro. Confirm with your password.
+4. Plug in the dongle. The app starts receiving by itself.
+
+Steps 2 and 3 are needed once for each version you download. Only do this for a copy from this page.
+
+For callsigns on amateur DMR, open Options and click **Get the list** under *DMR callsigns*. It comes straight from RadioID.net.
+
+> [!NOTE]
+> The Mac version has not been tried with a real dongle yet, only with a simulated receiver. If something doesn't work with yours, please
+> [open an issue](https://github.com/oalispahic/sdr_pro_arm64/issues) and say which dongle it is.
+
+## Building it yourself
 
 ```bash
 brew install librtlsdr
@@ -23,7 +41,7 @@ brew install librtlsdr
 ```
 
 `./sdr run --sim` opens it with a simulated receiver, without a dongle. `./sdr install` puts it in Applications.
-It needs an Apple silicon Mac and Xcode's command line tools. The app is made for the macOS version it is built on.
+It needs Xcode's command line tools. An app built this way is made for the macOS version it is built on.
 
 ## What it does
 
@@ -116,7 +134,7 @@ FC2580, the RTL-SDR Blog V3 and V4 included. The app takes over the range of the
 that it opens, the gain, tuning quickly around, unplugging and plugging in again, and a long evening of sound.
 
 Bookmarks, recordings, pictures and the transmission log are in `~/Library/Application Support/SDR Pro`. Callsigns
-come from a copy of the RadioID.net list made when the app is first built; a newer `user.csv` in that folder wins.
+come from the RadioID.net list: `user.csv` in that folder, which Options can fetch. A copy you build yourself starts with one.
 
 ## What is different from the Cardputer
 
@@ -140,16 +158,23 @@ The radio code comes over as it is; Cardputer-only files stay out. New options, 
 themselves. When a screen has changed or something clashes, Claude Code, if installed, is asked to bring the Mac
 interface in line. Nothing is committed before it builds and passes every test, and nothing is pushed.
 
-## Building
+Use this instead of GitHub's *Sync fork* button, which would bring the Cardputer files back or stop at a conflict.
+
+## Working on it
 
 ```bash
-./sdr build   # build/SDR Pro.app
-./sdr test    # all tests, side by side
+./sdr build     # build/SDR Pro.app
+./sdr test      # all tests, side by side
+./sdr release   # the .dmg for other people, with librtlsdr and libusb built from source
 ```
 
 How it is put together is in [CLAUDE.md](CLAUDE.md), and how the radio works in [docs/DESIGN.md](docs/DESIGN.md).
 
-The app contains librtlsdr (GPL 2 or later) and libusb (LGPL 2.1), so a built app handed to others falls under the GPL.
+## Licences
+
+The code here is under the [MIT licence](LICENSE), with the parts below under their own. The app you download also contains librtlsdr (GPL 2 or later)
+and libusb (LGPL 2.1 or later), so that app as a whole is under the GPL, version 2 or later. The source of both libraries is attached to each release, and all
+the licences are inside the app, in `Contents/Resources/Licences`.
 
 The Meteor-M picture decoding is dbdexter-dev's meteor_demod and meteor_decode (MIT), in [src/meteor](src/meteor).
 

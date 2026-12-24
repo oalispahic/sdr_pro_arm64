@@ -620,6 +620,19 @@ static Key key_of(SDRKey k) {
 - (NSInteger)unread { return _mac->u.unread_; }
 - (NSInteger)unheard { return _mac->u.clips_new_; }
 - (NSInteger)lost { return static_cast<NSInteger>(_mac->u.snap_.lost); }
+- (NSInteger)callsigns { return static_cast<NSInteger>(radio_ids::size()); }
+- (BOOL)useCallsigns:(NSString*)file {
+    std::ifstream in(file.fileSystemRepresentation, std::ios::binary);
+    std::stringstream all;
+    if (!in || !(all << in.rdbuf())) return NO;
+    const std::string text = all.str();
+    if (text.size() < 1000000 || text.compare(0, 8, "RADIO_ID")) return NO;  // an error page, or half a file
+    NSString* to = [_folder stringByAppendingPathComponent:@"user.csv"];
+    std::ofstream out(to.fileSystemRepresentation, std::ios::binary);
+    if (!out.write(text.data(), static_cast<std::streamsize>(text.size()))) return NO;
+    radio_ids::load_text(text);
+    return YES;
+}
 - (double)reachLow { return Source::kMin; }
 - (double)reachHigh { return Source::kMax; }
 - (double)seekingAt { return _mac->u.snap_.scan_at; }

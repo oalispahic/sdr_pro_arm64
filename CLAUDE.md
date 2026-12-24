@@ -6,7 +6,9 @@ possible**, and put Mac things in `mac/`.
 
 ## Commands
 
-- `./sdr build`, `./sdr run [--sim]`, `./sdr install`, `./sdr test [part of a name]`, `./sdr update [--check]`
+- `./sdr build`, `./sdr run [--sim]`, `./sdr install`, `./sdr test [part of a name]`, `./sdr update [--check]`, `./sdr release`
+- A release: set `mac/VERSION`, `./sdr release`, tag `mac-vVERSION` (the original may use `vVERSION`), and attach the `.dmg` and both library archives from
+  `build/release/libs` (their licences ask for it). The RadioID.net list is not in it: their terms give no leave to pass it on.
 - To look at a screen without a dongle, let the app take its own picture:
   `"build/SDR Pro.app/Contents/MacOS/SDR Pro" --sim --silent --data /tmp/x --size 1280x800 --script "tune 96.5; wait 4000; key d; wait 3000; shot /tmp/x.png; say; quit"`
   Steps: wait MS, key/type TEXT, up/down/left/right/enter/esc/tab, tune MHZ, view N (SDRView), sweep ROW, band ROW, click X Y,

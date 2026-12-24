@@ -607,6 +607,7 @@ struct Options: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 400), spacing: 10)], spacing: 10) {
+                Callsigns()
                 ForEach(radio.r.options, id: \.row) { o in
                     Card {
                         HStack(alignment: .top, spacing: 12) {
@@ -629,6 +630,25 @@ struct Options: View {
                 }
             }
             .padding(14)
+        }
+    }
+}
+
+private struct Callsigns: View {
+    @EnvironmentObject var radio: Radio
+    var body: some View {
+        let n = radio.r.callsigns
+        Card {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("DMR callsigns").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.text)
+                    Text(!radio.fetchNote.isEmpty ? radio.fetchNote : n > 0 ? "\(n.formatted()) radios known by name. Get the list again now and then: it grows every day." : "Shows who is talking on amateur DMR, from the public list of RadioID.net. About 17 MB.")
+                        .font(.system(size: 11)).foregroundStyle(Ink.dim).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if radio.fetching { ProgressView().controlSize(.small) } else { Act(n > 0 ? "Update" : "Get the list") { radio.fetchCallsigns() } }
+            }
+            .frame(minHeight: 58, alignment: .top)
         }
     }
 }

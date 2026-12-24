@@ -106,6 +106,8 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) BOOL connected, calibrating, seeking, scanning;
 @property(readonly) NSString *status, *device, *folder;
 @property(readonly) NSInteger unread, unheard, lost;
+@property(readonly) NSInteger callsigns;  // how many DMR radios the list names
+- (BOOL)useCallsigns:(NSString *)file;     // RadioID.net's user.csv; keeps it in the folder. Any thread
 @property(readonly) double reachLow, reachHigh, seekingAt;
 @property(readonly) NSData *smallScreen;  // 320 x 170 RGBA: how the original draws the present view
 

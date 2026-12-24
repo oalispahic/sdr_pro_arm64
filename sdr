@@ -5,13 +5,14 @@
   ./sdr run       builds and opens it (./sdr run --sim: with a simulated receiver, no dongle needed)
   ./sdr install   builds it and puts it in Applications
   ./sdr test      builds and runs all the tests
+  ./sdr release   makes the download for other people: build/release/SDR-Pro-VERSION.dmg
   ./sdr update    takes over what is new in the original project, checks it and rebuilds
                   (./sdr update --help says more)
 
 Only what has changed is compiled. Needs Xcode's command line tools and `brew install librtlsdr`.
 """
 import concurrent.futures as cf
-import glob, hashlib, json, os, plistlib, re, shutil, subprocess, sys, time
+import glob, hashlib, os, plistlib, re, shutil, subprocess, sys, tarfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 os.chdir(ROOT)
@@ -21,6 +22,15 @@ WARN = ["-Wall", "-Wextra", "-Wno-missing-field-initializers", "-Wno-unused-priv
 CPU = ["-arch", "arm64", "-mcpu=apple-m1"]
 # Compiled into Radio.mm, or for the Cardputer only. Everything else in src/ is picked up by itself.
 NOT_ALONE = {"src/ui.cpp", "src/main.cpp", "src/platform.cpp", "src/keep_awake.cpp", "src/source_v4l2.cpp"}
+# The libraries in the download are built from these, so it runs on older versions of macOS than this one
+# and without Homebrew. Both licences ask that their source is offered along with it.
+RELEASE_MACOS = "14.0"
+SOURCES = {
+    "librtlsdr": ("https://github.com/steve-m/librtlsdr/archive/refs/tags/v2.0.3.tar.gz", "librtlsdr-2.0.3.tar.gz", "851b87a62e548470c287c26669b83abb665d83bccb8d8492d07a697c7b9c4e37"),
+    "libusb": ("https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2", "libusb-1.0.30.tar.bz2", "fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf"),
+}
+LICENCES = {"SDR Pro": "LICENSE", "mbelib": "src/mbelib/COPYRIGHT", "meteor_demod": "src/meteor/demod/LICENSE", "meteor_decode": "src/meteor/decode/LICENSE", "RNNoise": "third_party/rnnoise/COPYING",
+            "Montserrat": "assets/fonts/LICENSE-Montserrat.txt", "DejaVu": "assets/fonts/LICENSE-DejaVu.txt"}
 FRAMEWORKS = ["AppKit", "SwiftUI", "Metal", "QuartzCore", "Accelerate", "AudioToolbox", "CoreAudio", "IOKit", "CoreFoundation", "Security"]
 
 
@@ -53,14 +63,54 @@ def c_includes(f):
 
 
 class Build:
-    def __init__(self):
+    def __init__(self, release=False):
         if os.uname().machine != "arm64":
             fail("This builds on Apple silicon.")
-        self.rtl, self.usb = brew("librtlsdr"), brew("libusb")
-        self.min = f"-mmacosx-version-min={target()}"
-        self.inc = ["-Isrc", "-Imac/core", "-Ibuild/gen", f"-I{self.rtl}/include"]
-        os.makedirs("build/obj", exist_ok=True)
+        self.release = release
+        self.dir = "build/release" if release else "build"
+        self.target = RELEASE_MACOS if release else target()
+        self.min = f"-mmacosx-version-min={self.target}"
+        os.makedirs(self.dir + "/obj", exist_ok=True)
         os.makedirs("build/gen", exist_ok=True)
+        if release:
+            self.libraries()
+        else:
+            self.libs = [brew("librtlsdr") + "/lib/librtlsdr.a", brew("libusb") + "/lib/libusb-1.0.a"]
+            self.rtl_include = brew("librtlsdr") + "/include"
+        self.inc = ["-Isrc", "-Imac/core", "-Ibuild/gen", f"-I{self.rtl_include}"]
+
+    def libraries(self):
+        """librtlsdr and libusb from source, for RELEASE_MACOS."""
+        place = os.path.abspath("build/release/libs")
+        os.makedirs(place, exist_ok=True)
+        tree = {}
+        for name, (url, file, sha) in SOURCES.items():
+            path = f"{place}/{file}"
+            if not os.path.exists(path):
+                print("Fetching", url)
+                urllib.request.urlretrieve(url, path)
+            if hashlib.sha256(open(path, "rb").read()).hexdigest() != sha:
+                fail(f"{path} is not the file it should be.")
+            tree[name] = f"{place}/" + re.sub(r"\.tar\..*", "", file)
+            if not os.path.isdir(tree[name]):
+                with tarfile.open(path) as t:
+                    t.extractall(place, filter="data")
+        rtl, usb = tree["librtlsdr"], tree["libusb"]
+        self.libs = [f"{place}/librtlsdr.a", f"{usb}/libusb/.libs/libusb-1.0.a"]
+        self.rtl_include = rtl + "/include"
+        self.texts = {"librtlsdr": rtl + "/COPYING", "libusb": usb + "/COPYING"}
+        flags = [*CPU, self.min, "-O2", "-w"]
+        if not os.path.exists(self.libs[1]):
+            env = {**os.environ, "CC": "clang", "CFLAGS": " ".join(flags)}
+            for cmd in (["./configure", "--disable-shared", "--enable-static"], ["make", "-j8", "-C", "libusb"]):
+                if subprocess.run(cmd, cwd=usb, env=env, stdout=subprocess.DEVNULL).returncode:
+                    fail("libusb didn't build.")
+        if not os.path.exists(self.libs[0]):
+            objects = []
+            for f in ["librtlsdr"] + sorted(os.path.basename(x)[:-2] for x in glob.glob(rtl + "/src/tuner_*.c")):
+                objects.append(f"{place}/{f}.o")
+                subprocess.run(["clang", *flags, f"-I{rtl}/include", f"-I{usb}/libusb", "-c", f"{rtl}/src/{f}.c", "-o", objects[-1]], check=True)
+            subprocess.run(["ar", "-rcs", self.libs[0], *objects], check=True)
 
     def tables(self):
         r = subprocess.run([sys.executable, "mac/tools/ui_tables.py", "src/ui.cpp", "build/gen/ui_tables.inc"])
@@ -78,7 +128,7 @@ class Build:
 
     def compile(self, f, extra=()):
         """Compiles one file if it or anything it includes has changed. (object, error text)"""
-        o = "build/obj/" + re.sub(r"[/.]", "_", f) + ".o"
+        o = self.dir + "/obj/" + re.sub(r"[/.]", "_", f) + ".o"
         cmd = ["clang" if f.endswith(".c") else "clang++"] + CPU + [self.min] + self.flags(f) + list(extra) + ["-MMD", "-MF", o + ".dep", "-c", f, "-o", o]
         key = hashlib.sha1(" ".join(cmd).encode()).hexdigest()
         try:
@@ -113,7 +163,7 @@ class Build:
         return sorted(files)
 
     def link_flags(self):
-        flags = [f"{self.rtl}/lib/librtlsdr.a", f"{self.usb}/lib/libusb-1.0.a", "-lc++", "-lobjc"]
+        flags = [*self.libs, "-lc++", "-lobjc"]
         for f in FRAMEWORKS:
             flags += ["-framework", f]
         return flags
@@ -122,16 +172,17 @@ class Build:
         self.tables()
         objects = self.objects(self.core() + ["mac/app/Radio.mm"])
         swift = sorted(glob.glob("mac/app/*.swift"))
-        exe = "build/sdr_pro"
+        exe = self.dir + "/sdr_pro"
         newest = max(map(os.path.getmtime, swift + objects + ["mac/app/Radio.h", "sdr"]))
         if not os.path.exists(exe) or os.path.getmtime(exe) < newest:
-            cmd = ["swiftc", "-O", "-wmo", "-swift-version", "5", "-parse-as-library", "-target", f"arm64-apple-macosx{target()}",
+            cmd = ["swiftc", "-O", "-wmo", "-swift-version", "5", "-parse-as-library", "-target", f"arm64-apple-macosx{self.target}",
                    "-import-objc-header", "mac/app/Radio.h", "-module-name", "SDRPro", "-o", exe] + swift + objects + self.link_flags()
             if subprocess.run(cmd).returncode:
                 fail("The build failed.")
         self.bundle(exe)
 
     def bundle(self, exe):
+        APP = self.dir + "/SDR Pro.app"
         shutil.rmtree(APP, ignore_errors=True)
         os.makedirs(APP + "/Contents/MacOS")
         res = APP + "/Contents/Resources"
@@ -142,7 +193,7 @@ class Build:
             "CFBundleName": "SDR Pro", "CFBundleDisplayName": "SDR Pro", "CFBundleIdentifier": "io.github.oalispahic.sdrpro",
             "CFBundleExecutable": "SDR Pro", "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleShortVersionString": version, "CFBundleVersion": commit, "CFBundleIconFile": "AppIcon",
-            "LSMinimumSystemVersion": target(), "LSApplicationCategoryType": "public.app-category.utilities",
+            "LSMinimumSystemVersion": self.target, "LSApplicationCategoryType": "public.app-category.utilities",
             "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication", "LSArchitecturePriority": ["arm64"],
         }
         with open(APP + "/Contents/Info.plist", "wb") as f:
@@ -155,20 +206,34 @@ class Build:
         if os.path.exists(icon):
             shutil.copy(icon, res)
         ids = "build/vendor/dmrids.txt"
-        if not os.path.exists(ids):
+        if self.release:
+            ids = ""  # RadioID.net gives no leave to pass its list on: the app can fetch it for each person
+        elif not os.path.exists(ids):
             os.makedirs("build/vendor", exist_ok=True)
             print("Fetching the list of DMR callsigns (once)...")
             if subprocess.run(["sh", "tools/dmr_ids.sh", ids]).returncode:
                 print("No list this time. The app works without it.")
                 if os.path.exists(ids):
                     os.remove(ids)
-        if os.path.exists(ids):
+        if ids and os.path.exists(ids):
             shutil.copy(ids, res)
-        for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
-            if os.path.exists(name):
-                shutil.copy(name, res)
+        os.makedirs(res + "/Licences")
+        for name, path in {**LICENCES, **(self.texts if self.release else {})}.items():
+            shutil.copy(path, f"{res}/Licences/{name}.txt")
         subprocess.run(["codesign", "--force", "--sign", "-", APP], check=True, capture_output=True)
         print("Built", APP, version)
+
+    def download(self):
+        self.app()
+        version = version_now()[0]
+        stage, dmg = "build/release/disk", f"build/release/SDR-Pro-{version}.dmg"
+        shutil.rmtree(stage, ignore_errors=True)
+        shutil.copytree("build/release/SDR Pro.app", stage + "/SDR Pro.app", symlinks=True)
+        os.symlink("/Applications", stage + "/Applications")
+        subprocess.run(["hdiutil", "create", "-quiet", "-ov", "-volname", "SDR Pro", "-srcfolder", stage, "-format", "UDZO", dmg], check=True)
+        shutil.rmtree(stage)
+        print(dmg, f"{os.path.getsize(dmg) / 1e6:.1f} MB, sha256", hashlib.sha256(open(dmg, "rb").read()).hexdigest())
+        print("Goes with it, for the licences:", ", ".join(f"build/release/libs/{f}" for _, f, _ in SOURCES.values()))
 
     def tests(self, only=""):
         """The original's tests, each on its own and side by side, and the Mac's own."""
@@ -239,6 +304,8 @@ def main():
         shutil.rmtree(to, ignore_errors=True)
         shutil.copytree(APP, to, symlinks=True)
         print("Installed", to)
+    elif what == "release":
+        Build(release=True).download()
     elif what == "test":
         sys.exit(0 if Build().tests(rest[0] if rest else "") else 1)
     elif what == "update":

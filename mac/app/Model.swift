@@ -103,6 +103,25 @@ import SwiftUI
         })
     }
 
+    /// The public list of DMR radios, straight from RadioID.net to this person's folder.
+    @Published private(set) var fetching = false
+    @Published private(set) var fetchNote = ""
+    func fetchCallsigns() {
+        if fetching { return }
+        fetching = true
+        fetchNote = ""
+        let radio = r
+        Task {
+            var ok = false
+            if let (file, answer) = try? await URLSession.shared.download(from: URL(string: "https://radioid.net/static/user.csv")!), (answer as? HTTPURLResponse)?.statusCode == 200 {
+                ok = await Task.detached { radio.useCallsigns(file.path) }.value
+                try? FileManager.default.removeItem(at: file)
+            }
+            fetching = false
+            fetchNote = ok ? "" : "It didn't come through. Try again later."
+        }
+    }
+
     func finish() {
         if over { return }
         over = true
