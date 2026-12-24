@@ -2,6 +2,10 @@ import SwiftUI
 
 @main struct SDRProApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
+    init() {
+        // Otherwise macOS takes our options for files to open, and then shows no window.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+    }
     var body: some Scene {
         Window("SDR Pro", id: "main") {
             Main().environmentObject(delegate.radio)
@@ -45,7 +49,13 @@ import SwiftUI
         else if let size = launch.size { DispatchQueue.main.async { NSApp.windows.first?.setContentSize(size) } }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ n: Notification) { radio.finish() }
+    func applicationWillTerminate(_ n: Notification) {
+        radio.finish()
+        UserDefaults.standard.synchronize()
+        // Everything is saved and the radio is gone. Leave before a view asks it for something once more.
+        fflush(stdout)
+        _exit(0)
+    }
 
     /// Every key does what it does on the original.
     private func key(_ e: NSEvent) -> Bool {
@@ -75,8 +85,12 @@ import SwiftUI
     init(_ r: Radio) { radio = r }
 
     func run(_ text: String, size: CGSize?) async {
-        try? await Task.sleep(for: .milliseconds(400))
-        guard let w = NSApp.windows.first(where: { $0.contentView != nil && !($0 is NSPanel) }) else { return }
+        var found: NSWindow?
+        for _ in 0..<50 where found == nil {
+            try? await Task.sleep(for: .milliseconds(200))
+            found = NSApp.windows.first { $0.contentView != nil && !($0 is NSPanel) && $0.isVisible }
+        }
+        guard let w = found else { print("no window", NSApp.windows.map { "\(type(of: $0)) \($0.isVisible) \($0.frame)" }); fflush(stdout); return NSApp.terminate(nil) }
         w.makeKeyAndOrderFront(nil)
         if let size { w.setContentSize(size) }
         let named: [String: (String, UInt16)] = ["up": ("\u{F700}", 126), "down": ("\u{F701}", 125), "left": ("\u{F702}", 123), "right": ("\u{F703}", 124), "enter": ("\r", 36), "esc": ("\u{1B}", 53), "tab": ("\t", 48)]
