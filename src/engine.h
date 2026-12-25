@@ -19,6 +19,7 @@
 #include "dsp.h"
 #include "meteor.h"
 #include "source.h"
+#include "wanted.h"
 
 // Gets every block of samples while listening, for a finer picture than the engine's own.
 struct SpectrumTap {
@@ -41,7 +42,12 @@ struct Tuning {
     bool meteor{false};       // feed the weather satellite decoder, and keep quiet
     int hunt{0};              // signal finder: 0 off, 1 beeps that climb with strength, 2 the signal's own sound
     int clean{0};             // voice cleaner, 0 for off; see Cleaner
-    bool log{false};          // keep each transmission in the log
+    bool log{false};          // keep each transmission on `freq` in the log
+    bool log_watch{false};    // and on `watch`
+    bool quiet{false};        // only what is given to play() is heard, not the radio
+    bool rest{false};         // let go of the receiver and the sound until this is false again
+    bool raw{false};          // DMR and TETRA: let the buzz itself be heard instead of the speech
+    std::shared_ptr<const CallFilter> filter{};  // which DMR and TETRA calls are played; empty for all of them
 };
 constexpr int kSquelchSteps = 6;
 extern const float kSquelchDb[kSquelchSteps];
@@ -57,12 +63,15 @@ struct ScanHit {
     int last_pass{0};
     bool wide{false};
 };
+// Whether a new signal this strong gets a place in the list; a weaker one may have to go for it.
+bool make_room(std::vector<ScanHit>& hits, float snr, size_t most = 1000);
 
 struct Snapshot {
     uint64_t frame{0};
     bool connected{false};
     std::string status;
     std::string device;
+    double tuned{0};             // the frequency all of this is about
     double centre{0};            // middle of the wide spectrum
     std::vector<float> wide;     // dB, Source::kRate across
     std::vector<float> narrow;   // dB, 240 kHz across, centred on the tuned frequency
@@ -82,11 +91,20 @@ struct Snapshot {
     bool on_watch{false};  // alternating, and currently on the second frequency
     bool watch_open{false};
     float watch_snr{0};
-    double dmr{0};         // the frequency being heard, when it carries DMR, else 0
+    double dmr{0};         // the frequency being heard, when it carries DMR or TETRA, else 0
     bool hushed{false}, watch_hushed{false};  // kept quiet because of DMR
     std::string decoded;            // what the decoders have to say
     std::vector<DmrDecoder::Fact> detail;  // everything a digital channel says about itself, explained
     DmrDecoder::Brief brief;               // the few most useful of those
+    DmrDecoder::Live live;                 // who is talking in each time slot
+    bool dmr_known{false};                 // a DMR channel, quiet at the moment
+    TetraDecoder::Live tetra;              // the TETRA station here, its slots and calls
+    bool tetra_known{false};               // a TETRA channel, not received at the moment
+    FdmaDecoder::Live fdma;                // NXDN or dPMR here
+    bool fdma_known{false};                // was here before, quiet at the moment
+    bool raw{false};                       // the buzz is what is being heard
+    float loud{0};                         // how loud what is heard is, before the volume, 0..1
+    float loud_left{0}, loud_right{0};
     std::vector<float> wave;          // the demodulated data signal, for the data view
     float wave_rate{0};               // samples a second in `wave`
     float symbol_rate{0};             // symbols a second, when one was measured
@@ -95,6 +113,7 @@ struct Snapshot {
     float freq_error{0};
     bool clipping{false};
     bool comb{false};  // interference from electronics fills the view
+    bool deaf{false};  // the tuner stopped hearing and has to be unplugged
     uint64_t lost{0};
     std::vector<Detection> signals;  // in the current view
     float rec_seconds{-1};
@@ -198,9 +217,11 @@ public:
     // The transmission log. Set once, before anything is played; it must outlive the engine.
     void log_to(ClipLog* log);
     void tap_to(SpectrumTap* tap);  // the same goes for this
-    // Plays a clip in place of the radio, which goes on receiving meanwhile.
+    // Plays a clip in place of the radio, which goes on receiving meanwhile. An id below 0 is for
+    // sounds made by the app, which are played exactly as they are.
     void play(long id, std::vector<int16_t> pcm);
     void stop_playing();
+    void chime() { chime_wanted_ = true; }  // two soft notes over the radio, for an alert
 
 private:
     enum class Job { Listen, Scan, Seek };
@@ -219,13 +240,19 @@ private:
     void keep_clips(const Tuning& t, double hear, bool together, bool speech);
     bool play_block(size_t n);  // fills left_ and right_ from the clip; false when none is playing
     void play_alone(const Tuning& t);
+    bool made_{false};  // what is playing was made by the app
     int narrow_skip_{0};
     void scan_step();
     void seek_step();
     void calibrate_now();
-    bool measure_fcch(double freq, float ppm, float& offset, int& bursts);
+    bool measure_fcch(double freq, double centre, float ppm, float& offset, int& bursts);
     void hunt_tone(std::vector<float>& l, std::vector<float>& r, float snr);
     double beep_phase_{0}, beep_clock_{0};
+    void ring(std::vector<float>& l, std::vector<float>& r);
+    std::atomic<bool> chime_wanted_{false};
+    long chime_at_{-1};     // samples into the chime, -1 when it is over
+    float chime_duck_{1};   // the radio steps back while it sounds
+    DeafCheck deaf_;
     bool average(double centre, float ppm, int blocks, std::vector<float>& out);
     void power_spectrum(const cf* x, int n, const Fft& fft, const std::vector<float>& win, std::vector<float>& acc, std::vector<cf>& scratch);
     void publish_spectrum();
@@ -257,6 +284,7 @@ private:
     std::vector<ScanHit> hits_;
     bool calib_wanted_{false}, calib_ready_{false};
     double calib_hint_{0};
+    std::vector<double> duds_;  // channels without correction bursts, so the next try takes others
     Calibration calib_;
 
     // Used by the engine thread only
@@ -288,16 +316,21 @@ private:
     int narrow_count_b_{0};
     std::vector<float> keep_a_, keep_b_;  // the last picture seen on each half while alternating
     int wide_count_{0}, narrow_count_{0}, blocks_{0}, slow_count_{0};
+    std::vector<float> wave_;  // the last of the demodulated signal, for the raw view
     float squelch_gain_{0};
     int hang_{0}, hang_b_{0};
     Cleaner cleaner_;
     Blanker blanker_, blanker_b_;
     std::vector<cf> unclicked_, unclicked_b_;
     std::vector<float> plain_;  // the sound before the squelch, for the log
+    std::vector<float> spare_;
+    float loud_left_{0}, loud_right_{0};
+    bool raw_now_{false};
     bool dmr_pause_{false};     // a known DMR channel between calls: nothing to record
     bool blank_b_{false};
     ClipLog* clips_{nullptr};          // set with the lock
     SpectrumTap* tap_{nullptr};        // and this
+    bool clip_digital_{false};  // a digital decoder had the signal at the last block
     std::vector<int16_t> play_pcm_;    // these three with the lock
     long play_id_{0};
     int play_serial_{0};

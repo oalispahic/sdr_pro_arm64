@@ -5,7 +5,7 @@ struct Screen: View {
     var body: some View {
         let r = radio.r
         Group {
-            if !r.connected && ![.bands, .about, .saved, .messages, .log, .options, .help].contains(r.view) {
+            if !r.connected && [SDRView.explore, .discover, .data, .hunt, .sky].contains(r.view) {
                 Nothing(title: r.status.isEmpty ? "No SDR found" : r.status, note: "Plug in an RTL-SDR dongle and it starts by itself. If another radio app is open, close it first.")
             } else {
                 switch r.view {
@@ -13,8 +13,7 @@ struct Screen: View {
                 case .discover: Discover()
                 case .bands, .about: Bands()
                 case .saved: Saved()
-                case .messages: Messages()
-                case .log: Transmissions()
+                case .log: Log()
                 case .data: DataView()
                 case .hunt: Finder()
                 case .sky: Sky()
@@ -32,10 +31,9 @@ struct Screen: View {
 struct Original: View {
     @EnvironmentObject var radio: Radio
     var body: some View {
-        let data = radio.r.smallScreen as CFData
-        let image = CGImage(width: 320, height: 170, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 1280, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                            provider: CGDataProvider(data: data)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        if let image { Image(decorative: image, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit).padding(20) }
+        if let image = smallImage(radio.r.smallScreen) {
+            Image(decorative: image, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit).frame(maxWidth: 1280).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20)
+        }
     }
 }
 
@@ -65,7 +63,7 @@ struct Rows<Item, ID: Hashable, Row: View>: View {
     }
 }
 
-private struct Side<Content: View>: View {
+struct Side<Content: View>: View {
     var width: CGFloat = 320
     @ViewBuilder var content: Content
     var body: some View {
@@ -74,12 +72,12 @@ private struct Side<Content: View>: View {
     }
 }
 
-private struct Bar<Content: View>: View {
+struct Bar<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View { HStack(spacing: 8) { content }.padding(.horizontal, 14).padding(.vertical, 9) }
 }
 
-private struct Strip: View {
+struct Strip: View {
     @EnvironmentObject var radio: Radio
     var body: some View {
         if radio.r.connected { Spectrum(waterfall: false).frame(height: 110) }
@@ -110,7 +108,16 @@ struct Listen: View {
                     .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Ink.raised)).padding(.top, 34)
                 }
             }
-            Side(width: 312) {
+            Side(width: 344) {
+                // The original's listening screen for this kind of signal: who talks, what is sent, the station's text.
+                if let face = radio.listening {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { heading("Listening screen"); Spacer(); Button("Hide (Y)") { radio.act { $0.toggleWaterfall() } }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Ink.dim) }
+                        Image(decorative: face, scale: 1).resizable().interpolation(.none).aspectRatio(320 / 170, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                } else if r.connected {
+                    Act("Show the listening screen", key: "Y") { radio.act { $0.toggleWaterfall() } }
+                }
                 if let i = r.identity { Identity(i: i) } else {
                     Act("What is this signal?", key: "Enter", on: true) { radio.act { $0.identify() } }
                     Card { VStack(alignment: .leading, spacing: 6) { heading("This band"); Text(r.bandNote).font(.system(size: 12)).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true) } }
@@ -131,20 +138,6 @@ struct Listen: View {
                                     .font(.system(size: 12)).padding(.horizontal, 6).frame(height: 24).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                if !radio.recent.isEmpty {
-                    Card {
-                        VStack(alignment: .leading, spacing: 8) {
-                            heading("Latest messages")
-                            ForEach(radio.recent, id: \.row) { m in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack { Text(m.from).foregroundStyle(Ink.mint); Spacer(); Text(m.when).foregroundStyle(Ink.dim).monospacedDigit() }
-                                    Text(m.text).foregroundStyle(Ink.text).lineLimit(2)
-                                }
-                                .font(.system(size: 11))
                             }
                         }
                     }
@@ -262,7 +255,7 @@ struct Discover: View {
                 .frame(height: 170).padding(.horizontal, 14)
             SweepScale(lo: lo, hi: hi)
             if radio.hits.isEmpty {
-                Nothing(title: "Nothing found yet", note: r.sweepNote)
+                Nothing(title: r.sweepEmpty, note: r.sweepNote)
             } else {
                 Rows(items: radio.hits, id: \.ident, picked: r.pickedHit, pick: { h in radio.act { $0.pickedHit = h.ident } }, open: { h in radio.act { $0.pickedHit = h.ident }; radio.press(.enter) }) { h in
                     HitRow(h: h)
@@ -385,116 +378,6 @@ struct Bands: View {
     }
 }
 
-// ---- bookmarks and history
-
-struct Saved: View {
-    @EnvironmentObject var radio: Radio
-    var body: some View {
-        let r = radio.r, some = !radio.saved.isEmpty
-        VStack(spacing: 0) {
-            Strip()
-            Bar {
-                Picker("", selection: radio.value({ $0.history }, { $0.history = $1 })) { Text("Bookmarks").tag(false); Text("History").tag(true) }.pickerStyle(.segmented).fixedSize()
-                Spacer()
-                if some {
-                    Act("Listen", key: "Enter", on: true) { radio.press(.enter) }
-                    Act("Busy hours", key: "B") { radio.key("b") }
-                    if r.history { Act("Bookmark", key: "K") { radio.key("k") } } else {
-                        Act(r.scanningBookmarks ? "Stop scanning" : "Scan them", key: "M", on: r.scanningBookmarks, ink: Ink.mint) { radio.key("m") }
-                        Act("Leave out", key: "S") { radio.key("s") }
-                        Act("Priority", key: "P") { radio.key("p") }
-                        Act("Rename", key: "R") { radio.key("r") }
-                        Act("Delete", key: "D D") { radio.key("d") }
-                    }
-                }
-            }
-            if !some { Nothing(title: r.history ? "Nothing heard yet" : "No bookmarks yet", note: r.history ? "Every signal a sweep finds is remembered here, with when and how often." : "Press K while listening to keep a frequency.") } else {
-                Rows(items: radio.saved, id: \.row, picked: r.pickedSaved, pick: { s in radio.act { $0.pickedSaved = s.row } }, open: { s in radio.act { $0.pickedSaved = s.row }; radio.press(.enter) }) { s in
-                    HStack(spacing: 12) {
-                        Text(s.freqText).font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(s.sitting ? (s.talking ? Ink.mint : Ink.sky) : Ink.amber).frame(width: 90, alignment: .trailing)
-                        Text(s.name).font(.system(size: 13)).foregroundStyle(s.skipped ? Ink.dim : Ink.text).lineLimit(1)
-                        if s.priority { Tag(text: "PRIORITY", ink: Ink.amber, filled: false) }
-                        if s.skipped { Tag(text: "LEFT OUT", ink: Ink.dim, filled: false) }
-                        Spacer()
-                        Text(s.detail).font(.system(size: 12)).foregroundStyle(Ink.dim)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---- messages
-
-struct Messages: View {
-    @EnvironmentObject var radio: Radio
-    var body: some View {
-        let r = radio.r, row = r.pickedMessage
-        if radio.messages.isEmpty { Nothing(title: "No messages yet", note: "Pagers, aircraft, ships, amateur positions, weather sensors, meters, DMR texts and pictures from space show up here when you listen to them. Help lists places to try.") } else {
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    Bar { Text(radio.messages.count == 1 ? "1 message" : "\(radio.messages.count) messages").font(.system(size: 12)).foregroundStyle(Ink.dim); Spacer(); Act("Go to its frequency", key: "Enter") { radio.press(.enter) }; Act("Clear", key: "C") { radio.key("c") } }
-                    Rows(items: radio.messages, id: \.row, picked: row, pick: { m in radio.act { $0.pickedMessage = m.row } }, open: { m in radio.act { $0.pickedMessage = m.row }; radio.press(.enter) }) { m in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack { Text(m.from).foregroundStyle(Ink.mint).fontWeight(.medium); Text(m.kind).foregroundStyle(Ink.dim); Spacer(); Text(m.freqText).foregroundStyle(Ink.dim); Text(m.when).foregroundStyle(Ink.dim) }.font(.system(size: 12)).monospacedDigit()
-                            Text(m.text).font(.system(size: 13)).foregroundStyle(Ink.text).lineLimit(1)
-                        }
-                    }
-                }
-                if radio.messages.indices.contains(row) {
-                    let m = radio.messages[row]
-                    Side(width: 400) {
-                        Text(m.from).font(.system(size: 18, weight: .semibold)).foregroundStyle(Ink.text)
-                        Text("\(m.kind), \(m.freqText) MHz, \(m.when)").font(.system(size: 12)).foregroundStyle(Ink.dim)
-                        if m.hasPicture, let p = radio.picture {
-                            Image(decorative: p, scale: 1).resizable().aspectRatio(CGFloat(m.aspect > 0 ? m.aspect : 1.25), contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
-                            if m.progress < 1 { ProgressView(value: Double(m.progress)).tint(Ink.amber) }
-                        }
-                        Text(m.text).font(.system(size: 14)).foregroundStyle(Ink.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        if m.hasPicture { Act("Show in Finder") { NSWorkspace.shared.open(radio.folder.appendingPathComponent("pictures")) } }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---- transmission log
-
-struct Transmissions: View {
-    @EnvironmentObject var radio: Radio
-    var body: some View {
-        let r = radio.r
-        VStack(spacing: 0) {
-            Strip()
-            if radio.clips.isEmpty { Nothing(title: r.logOn ? "Nothing said yet" : "The log is off", note: r.logOn ? "Every voice transmission is kept here, so you can hear what was said while you were away." : "Turn on Transmission log in Options and every voice transmission is kept here.") } else {
-                Bar {
-                    Text("\(radio.clips.count) kept, \(r.unheard) new").font(.system(size: 12)).foregroundStyle(Ink.dim)
-                    if r.playingClip != 0 { ProgressView(value: Double(r.playProgress)).tint(Ink.mint).frame(width: 160) }
-                    Spacer()
-                    Act(r.playingClip != 0 ? "Stop" : "Play", key: "Enter", on: true, ink: Ink.mint) { radio.press(.enter) }
-                    Act("Play all new", key: "A") { radio.key("a") }
-                    Act("Tune there", key: "T") { radio.key("t") }
-                    Act("Delete", key: "D") { radio.key("d") }
-                    Act("Empty", key: "Z Z") { radio.key("z") }
-                }
-                Rows(items: radio.clips, id: \.ident, picked: r.pickedClip == 0 ? radio.clips.first?.ident : r.pickedClip, pick: { c in radio.act { $0.pickedClip = c.ident } }, open: { c in radio.act { $0.pickedClip = c.ident }; radio.press(.enter) }) { c in
-                    HStack(spacing: 12) {
-                        Image(systemName: c.playing ? "speaker.wave.2.fill" : c.heard ? "circle" : "circle.fill").font(.system(size: c.playing ? 12 : 8)).foregroundStyle(c.playing || !c.heard ? Ink.mint : Ink.line).frame(width: 18)
-                        Text(c.when).foregroundStyle(Ink.dim).frame(width: 90, alignment: .leading)
-                        Text(c.freqText).foregroundStyle(Ink.amber).frame(width: 80, alignment: .trailing)
-                        Text(c.who).foregroundStyle(Ink.text).lineLimit(1)
-                        Spacer()
-                        Text(c.extra).foregroundStyle(Ink.dim)
-                        Text(c.length).foregroundStyle(Ink.text).frame(width: 44, alignment: .trailing)
-                    }
-                    .font(.system(size: 13)).monospacedDigit()
-                }
-            }
-        }
-    }
-}
-
 // ---- the data itself (follows the original's three drawings)
 
 struct DataView: View {
@@ -571,7 +454,7 @@ struct Finder: View {
                 .overlay(alignment: .topLeading) { Text("The last twelve seconds").font(.system(size: 11)).foregroundStyle(Ink.dim).padding(8) }
             Text(r.overloaded ? "Very close: the receiver is overloaded. Take the antenna off and go on." : !heard ? "Nothing heard here yet. Walk on and watch the graph." : now > 30 ? "Strong. If it stops rising, take the antenna off to pin it down." : "Turn slowly with the antenna close to your body: the signal is weakest when your back faces the transmitter.")
                 .font(.system(size: 14)).foregroundStyle(r.overloaded ? Ink.rose : Ink.text)
-            HStack { Act("New best from here", key: "Enter", on: true) { radio.press(.enter) }; Act(r.huntBeeps ? "Hear the signal" : "Hear beeps", key: "T") { radio.key("t") } }
+            HStack { Act("New best from here", key: "Enter", on: true) { radio.press(.enter) }; Act(r.huntBeeps ? "Hear the signal" : "Hear beeps", key: "T") { radio.key("t") }; Act("On the map", key: "S") { radio.key("s") } }
         }
         .padding(24)
     }

@@ -2,9 +2,10 @@ import SwiftUI
 
 /// The original's colours, on a larger screen.
 enum Ink {
-    static let ink = Color(hex: 0x0B1020), panel = Color(hex: 0x151C33), raised = Color(hex: 0x1D2643), line = Color(hex: 0x2A3455)
+    static let ink = Color(hex: 0x0B1020), panel = Color(hex: 0x141B32), raised = Color(hex: 0x1D2748), line = Color(hex: 0x283252)
     static let text = Color(hex: 0xFFF1D6), dim = Color(hex: 0x9AA3C2)
     static let amber = Color(hex: 0xFFB02E), rose = Color(hex: 0xFF5D73), mint = Color(hex: 0x5FE0B0), sky = Color(hex: 0x6FB7FF)
+    static let violet = Color(hex: 0xB9A2FF), coral = Color(hex: 0xFF9A7A), teal = Color(hex: 0x4FD0DE)
 
     static func of(_ ink: SDRInk) -> Color {
         switch ink {
@@ -13,6 +14,9 @@ enum Ink {
         case .rose: return rose
         case .mint: return mint
         case .sky: return sky
+        case .violet: return violet
+        case .coral: return coral
+        case .teal: return teal
         default: return text
         }
     }
@@ -83,6 +87,13 @@ struct Tag: View {
             .background(RoundedRectangle(cornerRadius: 5).fill(filled ? ink : ink.opacity(0.14)))
             .fixedSize()
     }
+}
+
+/// The original's small screen, 320 by 170, as RGBA.
+func smallImage(_ data: Data) -> CGImage? {
+    guard data.count == 320 * 170 * 4, let provider = CGDataProvider(data: data as CFData) else { return nil }
+    return CGImage(width: 320, height: 170, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 1280, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 }
 
 struct Nothing: View {

@@ -10,15 +10,16 @@ import SwiftUI
     @Published var helpPage = 0
 
     // The long lists are put together only while they are on screen, and not on every beat.
-    private(set) var hits: [SDRHit] = [], saved: [SDRSaved] = [], messages: [SDRMessage] = [], clips: [SDRClip] = [], marks: [SDRMark] = []
-    private(set) var recent: [SDRMessage] = []
+    private(set) var hits: [SDRHit] = [], saved: [SDRSaved] = [], savedTabs: [SDRTab] = [], marks: [SDRMark] = []
+    private(set) var messages: [SDRMessage] = [], clips: [SDRClip] = [], groups: [SDRGroup] = []
     let bands: [SDRBand]
-    private(set) var picture: CGImage?, sky: CGImage?
+    private(set) var picture: CGImage?, sky: CGImage?, listening: CGImage?
     private var pictureOf: (Int, Float) = (-1, 0), skyLines = -1
 
     private var timer: Timer?
     private var beaten = 0.0, listed = 0.0, due = false
-    private var awake: NSObjectProtocol?
+    private var awake: NSObjectProtocol?, screenOn = false
+    private var watching: [NSObjectProtocol] = []
     private var over = false
     let started = Date()
     var folder: URL { URL(fileURLWithPath: r.folder) }
@@ -34,6 +35,18 @@ import SwiftUI
         t.tolerance = 0.002
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        // "Sound with screen off": the original's screen going off is the display sleeping, or the Mac locked.
+        let ws = NSWorkspace.shared.notificationCenter, dn = DistributedNotificationCenter.default()
+        for (centre, name, on) in [(ws, NSWorkspace.screensDidSleepNotification, true), (ws, NSWorkspace.screensDidWakeNotification, false),
+                                   (dn, Notification.Name("com.apple.screenIsLocked"), true), (dn, Notification.Name("com.apple.screenIsUnlocked"), false)] {
+            watching.append(centre.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.behind(on) } })
+        }
+        refresh()
+    }
+
+    private func behind(_ on: Bool) {
+        if over { return }
+        r.behind(on)
         refresh()
     }
 
@@ -43,9 +56,13 @@ import SwiftUI
         if r.wantsToQuit { return NSApp.terminate(nil) }
         let now = ProcessInfo.processInfo.systemUptime
         if due && now - beaten > 0.075 { refresh() }
-        if r.keepAwake != (awake != nil) {
+        // While the radio runs the Mac stays awake; with "Stays on" in Options the display too.
+        if r.keepAwake != (awake != nil) || (awake != nil && r.keepScreenOn != screenOn) {
             if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
-            else { awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Receiving") }
+            if r.keepAwake {
+                screenOn = r.keepScreenOn
+                awake = ProcessInfo.processInfo.beginActivity(options: screenOn ? [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled] : [.userInitiated, .idleSystemSleepDisabled], reason: "Receiving")
+            }
         }
     }
 
@@ -58,22 +75,27 @@ import SwiftUI
             listed = now
             marks = r.marks
             switch r.view {
-            case .explore: recent = Array(r.messages.prefix(6))
             case .discover: hits = r.hits
-            case .saved: saved = r.saved
-            case .messages: messages = r.messages
-            case .log: clips = r.clips
+            case .saved: savedTabs = r.savedTabs; saved = r.saved
+            case .log:
+                switch r.logList {
+                case 1: messages = r.messages
+                case 2: groups = r.groups
+                default: clips = r.clips
+                }
             case .sky:
                 if r.skyLines != skyLines { skyLines = r.skyLines; sky = r.copySkyPicture() }
             default: break
             }
-            if r.view == .messages {
-                let row = r.pickedMessage
+            if r.view == .log && r.logList == 1 {
+                let row = r.pickedRow
                 let m = messages.indices.contains(row) && messages[row].hasPicture ? messages[row] : nil
                 if let m, pictureOf != (row, m.progress) || picture == nil { picture = r.copyPicture(row); pictureOf = (row, m.progress) }
                 if m == nil { picture = nil }
             }
         }
+        // The listening screen moves with the sound, so it is drawn on every beat.
+        listening = r.view == .explore && !r.waterfallOnly && r.connected ? smallImage(r.listening) : nil
         beat &+= 1
     }
 
@@ -126,6 +148,7 @@ import SwiftUI
         if over { return }
         over = true
         timer?.invalidate()
+        for w in watching { NSWorkspace.shared.notificationCenter.removeObserver(w); DistributedNotificationCenter.default().removeObserver(w) }
         r.finish()
     }
     var finished: Bool { over }

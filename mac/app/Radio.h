@@ -9,15 +9,33 @@
 NS_ASSUME_NONNULL_BEGIN
 
 // In the order of Ui::View. Anything past the last one is a screen this app has no drawing of yet.
-typedef NS_ENUM(NSInteger, SDRView) { SDRViewExplore, SDRViewDiscover, SDRViewBands, SDRViewSaved, SDRViewOptions, SDRViewHelp, SDRViewMessages, SDRViewData, SDRViewAbout, SDRViewHunt, SDRViewSky, SDRViewLog, SDRViewUnknown };
-typedef NS_ENUM(NSInteger, SDREntry) { SDREntryNone, SDREntryFrequency, SDREntryName, SDREntryPair };
+typedef NS_ENUM(NSInteger, SDRView) {
+    SDRViewExplore, SDRViewDiscover, SDRViewBands, SDRViewSaved, SDRViewOptions, SDRViewHelp, SDRViewData, SDRViewAbout, SDRViewHunt, SDRViewSky, SDRViewLog,
+    SDRViewLearn, SDRViewMap, SDRViewWelcome, SDRViewScan, SDRViewAlerts, SDRViewPlaces, SDRViewPast, SDRViewStats, SDRViewLists, SDRViewDeep, SDRViewFriends, SDRViewUnknown
+};
+// In the order of Ui::Entry. Frequency, Name, Pair and the two names typed for labels and lists are drawn here;
+// the others are drawn as the original does.
+typedef NS_ENUM(NSInteger, SDREntry) {
+    SDREntryNone, SDREntryFrequency, SDREntryName, SDREntryPair, SDREntryTown, SDREntryWho, SDREntryWhoName, SDREntryLabels, SDREntryLabelName, SDREntryListName,
+    SDREntryPlaceName, SDREntryPlaceCopy, SDREntryPlaceFar
+};
 typedef NS_ENUM(NSInteger, SDRKey) { SDRKeyUp = 1, SDRKeyDown, SDRKeyLeft, SDRKeyRight, SDRKeyEnter, SDRKeyEsc, SDRKeyBackspace, SDRKeyTab, SDRKeyChar };
-typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkRose, SDRInkMint, SDRInkSky };
+typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkRose, SDRInkMint, SDRInkSky, SDRInkViolet, SDRInkCoral, SDRInkTeal };
 
 @interface SDRChip : NSObject
 @property NSString *text;
 @property SDRInk ink;
 @property BOOL filled;
+@end
+
+@interface SDRTab : NSObject  // one of a row of lists to choose from
+@property NSString *name;
+@property NSInteger count;  // -1 to say nothing
+@property uint32_t rgb;     // its colour, 0xRRGGBB
+@end
+
+@interface SDRBanner : NSObject  // an alert: somebody or something wanted is on the air
+@property NSString *who, *text, *freqText, *keys;
 @end
 
 @interface SDRFact : NSObject
@@ -40,23 +58,34 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @end
 
 @interface SDRSaved : NSObject
-@property NSInteger row;
+@property NSInteger row;  // in the list shown
 @property double freq;
-@property NSString *freqText, *name, *detail;
-@property BOOL priority, skipped, sitting, talking;
+@property NSString *freqText, *name, *detail, *labels;
+@property uint32_t labelRgb;
+@property BOOL priority, skipped, sitting, talking, alert;
 @end
 
 @interface SDRMessage : NSObject
-@property NSInteger row;
-@property NSString *from, *kind, *text, *when, *freqText;
-@property BOOL hasPicture;
+@property NSInteger row;  // in the list shown
+@property NSString *from, *kind, *text, *when, *freqText, *state;
+@property BOOL hasPicture, saved;
 @property float progress, aspect;  // of the picture
 @end
 
 @interface SDRClip : NSObject
+@property NSInteger row;  // in the list shown
 @property NSInteger ident;
 @property NSString *when, *freqText, *who, *extra, *length;
+@property NSData *shape;  // floats 0..1, its loudness along its length
 @property BOOL heard, playing;
+@end
+
+@interface SDRGroup : NSObject  // one frequency in the log
+@property NSInteger row;
+@property double freq;
+@property NSString *freqText, *name, *counts, *kind;
+@property SDRInk ink;
+@property NSArray<NSNumber *> *hours;  // 24
 @end
 
 @interface SDROption : NSObject
@@ -90,6 +119,8 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 - (BOOL)tick;  // moves everything on; true when something worth drawing has changed
 - (void)finish;
 @property(readonly) BOOL wantsToQuit, keepAwake;
+@property(readonly) BOOL keepScreenOn;  // Options: "Screen, no key pressed"
+- (void)behind:(BOOL)on;                 // the display sleeps or the Mac is locked
 
 // ---- keys, exactly as on the original
 - (void)press:(SDRKey)key character:(unichar)ch repeated:(BOOL)repeated held:(NSInteger)ms;
@@ -101,11 +132,20 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property SDRView view;
 @property(readonly) NSInteger rawView;
 @property(readonly) SDREntry entry;
-@property(readonly) NSString *entryText, *entryNote;
+@property(readonly) NSString *entryTitle, *entryText, *entryNote, *entryHint;
 @property(readonly, nullable) NSString *toast;
+// The original has something over the screen that this app doesn't draw: the keys behind Tab, a picker, the
+// deep scan's card. smallScreen shows it, and the keys work on it as on the original.
+@property(readonly) BOOL covered;
+@property(readonly, nullable) SDRBanner *banner;
+- (void)closeBanner;
+@property(readonly) NSString *place;  // where the person listens from
+@property(readonly) BOOL logging;     // the log keeps something somewhere
+@property(readonly) BOOL deepRunning;
+@property(readonly) float deepProgress;
 @property(readonly) BOOL connected, calibrating, seeking, scanning;
 @property(readonly) NSString *status, *device, *folder;
-@property(readonly) NSInteger unread, unheard, lost;
+@property(readonly) NSInteger unheard, lost;
 @property(readonly) NSInteger callsigns;  // how many DMR radios the list names
 - (BOOL)useCallsigns:(NSString *)file;     // RadioID.net's user.csv; keeps it in the folder. Any thread
 @property(readonly) double reachLow, reachHigh, seekingAt;
@@ -121,6 +161,10 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) BOOL recording, open;
 @property(readonly) float snr;
 @property(readonly) NSArray<SDRChip *> *chips;
+@property(readonly) SDRChip *kind;            // what the listening screen is for: FM, VOICE, DMR, TETRA...
+@property(readonly) BOOL waterfallOnly;       // Y: the spectrum instead of the listening screen
+@property(readonly) NSData *listening;        // 320 x 170 RGBA: the original's listening screen
+- (void)toggleWaterfall;
 @property(readonly) NSArray<SDRMark *> *marks;
 @property(readonly) double passLow, passHigh;  // the slice being heard
 @property(readonly) double span;               // what W and E zoom to
@@ -162,7 +206,7 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 - (void)acceptIdentity;
 
 // ---- discover
-@property(readonly) NSString *sweepTitle, *sweepState, *sweepNote, *sortName;
+@property(readonly) NSString *sweepTitle, *sweepState, *sweepNote, *sweepEmpty, *sortName;
 @property(readonly) double sweepLow, sweepHigh, sweepAt;
 @property(readonly) NSData *panorama, *panoramaPeak;  // floats, dB
 @property(readonly) NSArray<SDRHit *> *hits;
@@ -175,25 +219,34 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) NSArray<SDRBand *> *bands;
 @property NSInteger pickedBand;
 
-// ---- bookmarks and history
-@property BOOL history;
+// ---- bookmarks, by label, and history
+@property(readonly) NSArray<SDRTab *> *savedTabs;  // All, each label, No label, History
+@property NSInteger savedTab;
+@property(readonly) BOOL history;                  // the tab open is History
 @property(readonly) NSArray<SDRSaved *> *saved;
 @property NSInteger pickedSaved;
-@property(readonly) BOOL scanningBookmarks;
+@property(readonly) NSString *savedEmpty;
+@property(readonly) BOOL scanningBookmarks, labelOpen;
 @property(readonly, nullable) SDRBusy *busy;
 - (void)closeBusy;
 
-// ---- messages
-@property(readonly) NSArray<SDRMessage *> *messages;
-@property NSInteger pickedMessage;
-- (nullable CGImageRef)copyPicture:(NSInteger)row CF_RETURNS_RETAINED;
-
-// ---- transmission log
+// ---- the log: recordings and messages, by frequency
+@property(readonly) BOOL logHere;             // one frequency, rather than every one
+@property(readonly) NSString *logFreqText, *logState;
+@property(readonly) BOOL logOn, logWriting;   // here, or anywhere when every frequency is shown
+@property(readonly) NSArray<NSString *> *logTabs;
+@property NSInteger logTab;                   // Here: recordings, messages. Every: by frequency, recordings, messages
+@property(readonly) NSInteger logList;        // 0 recordings, 1 messages, 2 by frequency
 @property(readonly) NSArray<SDRClip *> *clips;
-@property NSInteger pickedClip;
+@property(readonly) NSArray<SDRMessage *> *messages;
+@property(readonly) NSArray<SDRGroup *> *groups;
+@property(readonly) NSString *clipsSize;
+@property NSInteger pickedRow;                // in whichever list is shown
 @property(readonly) NSInteger playingClip;
 @property(readonly) float playProgress;
-@property(readonly) BOOL logOn;
+@property(readonly) NSInteger unread;
+- (void)logEverywhere;                        // A: this frequency, or all of them
+- (nullable CGImageRef)copyPicture:(NSInteger)row CF_RETURNS_RETAINED;
 
 // ---- options and help
 @property(readonly) NSArray<SDROption *> *options;

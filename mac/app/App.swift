@@ -114,7 +114,7 @@ import SwiftUI
             case "callsigns": radio.fetchCallsigns()
             case "say":
                 let r = radio.r
-                print("view \(r.rawView) freq \(Int(r.freq)) mode \(r.mode) snr \(Int(r.snr)) open \(r.open) lost \(r.lost) hits \(r.hits.count) messages \(r.messages.count) saved \(r.saved.count) clips \(r.clips.count) rows \(r.waterfallWritten) connected \(r.connected) callsigns \(r.callsigns) station \"\(r.station)\" toast \"\(r.toast ?? "")\"")
+                print("view \(r.rawView) freq \(Int(r.freq)) mode \(r.mode) snr \(Int(r.snr)) open \(r.open) lost \(r.lost) hits \(r.hits.count) messages \(r.messages.count) unread \(r.unread) saved \(r.saved.count) clips \(r.clips.count) covered \(r.covered) rows \(r.waterfallWritten) connected \(r.connected) callsigns \(r.callsigns) station \"\(r.station)\" toast \"\(r.toast ?? "")\"")
                 fflush(stdout)
             case "shot":
                 radio.refresh(lists: true)

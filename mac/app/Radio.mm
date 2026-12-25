@@ -10,10 +10,34 @@
 #include <vector>
 #include "bandplan.h"
 #include "cliplog.h"
+#include "deep.h"
 #include "engine.h"
+#include "friends.h"
+#include "geo.h"
 #include "gfx.h"
+#include "history.h"
+#include "lessons.h"
+#include "listen.h"
+#include "morse.h"
+#include "msglog.h"
+#include "pairs.h"
 #include "platform.h"
+#include "stations.h"
+#include "stats.h"
 #include "store.h"
+#include "streets.h"
+#include "wanted.h"
+#include "sound.h"
+#include "ui_kit.h"
+#include <sys/stat.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <dirent.h>
 #define private public
 #include "ui.h"
 #undef private
@@ -44,12 +68,15 @@ long millis() {
     @implementation name \
     @end
 EMPTY(SDRChip)
+EMPTY(SDRTab)
+EMPTY(SDRBanner)
 EMPTY(SDRFact)
 EMPTY(SDRHit)
 EMPTY(SDRBand)
 EMPTY(SDRSaved)
 EMPTY(SDRMessage)
 EMPTY(SDRClip)
+EMPTY(SDRGroup)
 EMPTY(SDROption)
 EMPTY(SDRMark)
 EMPTY(SDRIdentity)
@@ -97,6 +124,38 @@ std::string clock_text(long when, const char* same_day, const char* other) {
     return b;
 }
 
+// The small screen's 16-bit pixels as RGBA.
+NSData* rgba(const Canvas& c) {
+    NSMutableData* d = [NSMutableData dataWithLength:Canvas::W * Canvas::H * 4];
+    uint8_t* o = static_cast<uint8_t*>(d.mutableBytes);
+    for (uint16_t p : c.px) {
+        const int r = p >> 11, g = p >> 5 & 63, b = p & 31;
+        *o++ = static_cast<uint8_t>(r << 3 | r >> 2), *o++ = static_cast<uint8_t>(g << 2 | g >> 4), *o++ = static_cast<uint8_t>(b << 3 | b >> 2), *o++ = 255;
+    }
+    return d;
+}
+
+SDRInk ink_of(Rgb c) {
+    switch (c) {
+        case kDim: return SDRInkDim;
+        case kAmber: return SDRInkAmber;
+        case kRose: return SDRInkRose;
+        case kMint: return SDRInkMint;
+        case kSky: return SDRInkSky;
+        case kViolet: return SDRInkViolet;
+        case kCoral: return SDRInkCoral;
+        case kTeal: return SDRInkTeal;
+        default: return SDRInkText;
+    }
+}
+
+// As in logs.cpp: a ship goes by its name once that is known.
+std::string sender(const Message& m) {
+    if (m.kind == "Ship")
+        if (const std::string n = read_ship(m.text).name; !n.empty()) return n;
+    return m.from.empty() ? m.kind : m.from;
+}
+
 CGImageRef image(const std::vector<uint8_t>& rgb, int w, int h) {
     if (w <= 0 || h <= 0 || rgb.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 3) return nullptr;
     CFDataRef data = CFDataCreate(nullptr, rgb.data(), static_cast<CFIndex>(w) * h * 3);
@@ -115,9 +174,11 @@ class MacUi {
 public:
     using View = Ui::View;
     using Entry = Ui::Entry;
-    static_assert(static_cast<int>(View::Explore) == SDRViewExplore && static_cast<int>(View::About) == SDRViewAbout && static_cast<int>(View::Log) == SDRViewLog,
+    static_assert(static_cast<int>(View::Explore) == SDRViewExplore && static_cast<int>(View::About) == SDRViewAbout && static_cast<int>(View::Log) == SDRViewLog &&
+                      static_cast<int>(View::Learn) == SDRViewLearn && static_cast<int>(View::Friends) == SDRViewFriends,
                   "the list of screens in src/ui.h has changed: bring SDRView in Radio.h in line with it");
-    static_assert(static_cast<int>(Entry::Pair) == SDREntryPair, "the kinds of entry in src/ui.h have changed: see SDREntry in Radio.h");
+    static_assert(static_cast<int>(Entry::Pair) == SDREntryPair && static_cast<int>(Entry::ListName) == SDREntryListName && static_cast<int>(Entry::PlaceFar) == SDREntryPlaceFar,
+                  "the kinds of entry in src/ui.h have changed: see SDREntry in Radio.h");
 
     Ui& u;
     explicit MacUi(Ui& ui) : u(ui) {}
@@ -128,40 +189,77 @@ public:
     void show(View v) {
         u.entry_ = Entry::None;
         u.busy_card_ = false;
+        u.sheet_ = false;
         u.reading_ = false;
         if (u.view_ == v) return;
         if (u.identifying_) u.stop_identify();
-        // By way of the listening screen and the key that opens each: some of them set things up.
+        // By way of the listening screen, and what opens each on the original: some of them set things up.
         if (u.view_ != View::Explore) u.go(View::Explore);
         switch (v) {
             case View::Discover: key('d'); break;
             case View::Bands: key('n'); break;
-            case View::Saved: key('l'); break;
+            case View::Saved: u.open_saved(); break;
             case View::Options: key('o'); break;
-            case View::Help: key('h'); break;
-            case View::Messages: key('j'); break;
-            case View::Data: key('y'); break;
-            case View::Hunt: key('i'); break;
-            case View::Log: key('x'); break;
+            case View::Help: u.help_page_ = 0, u.go(View::Help); break;
+            case View::Data: u.go(View::Data); break;
+            case View::Hunt: u.hunt_here(); break;
+            case View::Log: u.open_log(0); break;
             case View::Sky: key('n'), key('w'); break;
+            case View::Learn: u.open_learn(); break;
+            case View::Map: u.open_map(); break;
+            case View::Welcome: u.open_welcome(); break;
+            case View::Scan: u.open_scan(); break;
+            case View::Alerts: u.open_alerts(0); break;
+            case View::Places: u.open_places(); break;
+            case View::Past: u.open_past(); break;
+            case View::Stats: u.open_stats(); break;
+            case View::Lists: u.open_lists(); break;
+            case View::Deep: u.open_deep(); break;
+            case View::Friends: u.open_friends(); break;
             default: break;
         }
     }
 
-    // draw_explore: what is being said about the station.
+    // head: one line about what is heard, for the kind of signal it is.
     std::string info() const {
         const Snapshot& s = u.snap_;
         const Settings& set = u.set_;
-        if (set.mode == Mode::WFM && !s.rds.text.empty()) return s.rds.text;
+        if (set.mode == Mode::WFM && !trim(s.rds.text).empty()) return trim(s.rds.text);
         if (set.mode == Mode::WFM && s.rds.pty > 0) return rds_pty_name(s.rds.pty);
         if (!s.decoded.empty()) return s.decoded;
+        switch (u.face()) {
+            case Face::Dmr: {
+                const Overs::Over* a = u.overs().live(0);
+                if (!a) a = u.overs().live(1);
+                if (a) return u.name_of(a->who) + " is talking";
+                return u.raw_ ? "DMR" : !s.live.here ? "DMR channel" : s.live.repeater ? "Repeater" : "Straight from a radio";
+            }
+            case Face::Tetra: return u.raw_ ? "TETRA" : !s.tetra.here ? u.follow_main_ > 0 ? "Talking channel" : "Looking for the station" : s.tetra.main <= 0 ? "Base station" : s.tetra.is_main ? "Main channel" : "Talking channel";
+            case Face::Fdma: return u.raw_ ? s.fdma.nxdn ? "NXDN" : "dPMR" : s.fdma.control ? "Trunked network" : "Digital voice";
+            default: break;
+        }
         if (set.mode == Mode::NFM && s.ctcss > 0) return fmt("tone %.1f Hz", s.ctcss);
         if (set.mode == Mode::NFM && s.dcs >= 0) return fmt("squelch code D%03.0f", s.dcs);
         if (s.watching) return (s.together ? "with " : s.on_watch ? "now on " : "swapping with ") + mhz(set.watch) + (s.watch_open ? " (talking)" : "");
         return band_at(set.freq).note;
     }
 
-    // draw_explore: the row of tags.
+    // head: the pill with what the listening screen is for.
+    SDRChip* kind() const {
+        static const std::pair<const char*, Rgb> looks[] = {{"FM", kAmber}, {"VOICE", kMint}, {"AIR", kSky}, {"AIR DATA", kSky}, {"DMR", kViolet}, {"BALLOON", kMint}, {"SENSORS", kAmber}, {"DATA", kMint}, {"TETRA", kCoral}, {"dPMR", kTeal}, {"SHIPS", kSky}, {"PAGERS", kRose}};
+        const Face f = u.face();
+        auto look = looks[static_cast<int>(f)];
+        if (f == Face::Fdma && u.snap_.fdma.nxdn) look.first = "NXDN";
+        if ((f == Face::Dmr || f == Face::Tetra || f == Face::Fdma) && u.raw_) look = {"RAW", kRose};
+        if (f == Face::Voice && u.set_.mode == Mode::CW) look.first = "MORSE";
+        SDRChip* c = [SDRChip new];
+        c.text = str(look.first);
+        c.ink = ink_of(look.second);
+        c.filled = YES;
+        return c;
+    }
+
+    // head: the badges, and the LOG and SHARED marks. Then what only the larger screen has room for.
     NSArray<SDRChip*>* chips() const {
         NSMutableArray* out = [NSMutableArray array];
         auto add = [&](const std::string& t, SDRInk ink, bool filled = false) {
@@ -172,17 +270,41 @@ public:
             [out addObject:c];
         };
         const Snapshot& s = u.snap_;
-        if (s.stereo && u.set_.mode == Mode::WFM) add("STEREO", SDRInkMint);
-        if (s.rec_seconds >= 0) add(fmt("REC %.0f s", s.rec_seconds), SDRInkRose, true);
+        if (u.set_.logging()) {
+            const float t = u.log_.writing();
+            add(t >= 0 ? "LOG " + clock_of(t) : "LOG", t >= 0 || u.set_.logs(u.set_.freq) || (u.dual() && u.set_.logs(u.set_.watch)) ? SDRInkRose : SDRInkDim, t >= 0);
+        }
+        if (u.fr_.share) add("SHARED", u.fr_.shown ? SDRInkMint : SDRInkDim, u.fr_.shown);
+        if (s.rec_seconds >= 0) add("REC " + clock_of(s.rec_seconds), SDRInkRose, true);
         if (u.mute_) add("MUTE", SDRInkRose, true);
+        if (u.scanner_) add(u.on_priority_ ? "PRIORITY" : "SCAN", u.on_air() ? SDRInkMint : SDRInkSky);
+        if (u.follow_main_ > 0) add("FOLLOWING", SDRInkMint, true);
+        if (u.unread_) add("J " + std::to_string(u.unread_), SDRInkMint);
+        if (u.face() == Face::Fm && s.stereo) add("Stereo", SDRInkMint);
+        if (s.deaf) add("REPLUG SDR", SDRInkRose, true);
+        else if (s.comb) add("NOISY", SDRInkRose);
         if (!s.open) add("QUIET", SDRInkDim);
-        if (s.comb) add("NOISY", SDRInkRose);
         if (s.clipping) add("STRONG", SDRInkRose);
         if (s.tag != Tag::None && s.open) add(tag_name(s.tag), s.tag == Tag::Voice ? SDRInkMint : s.tag == Tag::Music ? SDRInkSky : SDRInkDim);
         if (s.cleaning) add(s.whistles ? "CLEANED, " + std::to_string(s.whistles) + (s.whistles == 1 ? " WHISTLE" : " WHISTLES") : "CLEANED", SDRInkDim);
         if (s.watching) add(s.together ? "DUAL" : "SWAP", s.watch_open ? SDRInkMint : SDRInkDim);
-        if (u.scanner_) add(u.on_priority_ ? "PRIORITY" : "SCAN", s.open && s.snr > 8 ? SDRInkMint : SDRInkSky);
         return out;
+    }
+
+    // Something of the original's is over the screen, and it has no drawing here.
+    bool native_entry() const { return u.entry_ <= Entry::Pair || u.entry_ == Entry::LabelName || u.entry_ == Entry::ListName; }
+    bool covered() const { return u.sheet_ || (u.entry_ != Entry::None && !native_entry()) || (u.view_ == View::Explore && u.deep_on()); }
+
+    // draw_banner.
+    SDRBanner* banner() const {
+        if (!u.banner_until_ || u.book_.hits().empty() || u.view_ == View::Alerts || u.view_ == View::Welcome) return nil;
+        const AlertBook::Hit& h = u.book_.hits().front();
+        SDRBanner* b = [SDRBanner new];
+        b.who = str(h.who);
+        b.text = str(h.text);
+        b.freqText = h.party.freq > 0 ? str(mhz(h.party.freq)) : @"";
+        b.keys = u.banner_enter() ? @"Go there" : @"";
+        return b;
     }
 
     NSArray<SDRMark*>* marks() const {
@@ -262,16 +384,32 @@ public:
             return i;
         }
         const Guess& g = u.finding_.guesses[0];
-        i.title = str(g.name);
+        // What a decoder has read beats what the shape of the signal suggests.
+        const FdmaDecoder::Live& n = s.fdma;
+        const bool digital = s.brief.here || s.tetra.here || n.here;
+        i.title = str(n.here ? n.nxdn ? "NXDN digital radio" : "dPMR digital radio" : g.name);
         i.sure = @(g.confidence >= 85 ? "Very likely" : g.confidence >= 60 ? "Likely" : g.confidence >= 40 ? "Possibly" : "Not sure");
         i.likely = g.confidence >= 60;
         i.openness = g.open == Openness::Plain ? @"" : str(openness_name(g.open));
         i.encrypted = g.open == Openness::Encrypted;
-        i.why = str(g.why);
-        i.about = s.brief.here && !s.detail.empty() ? str(s.detail[0].title) : str(g.about + (s.tag != Tag::None ? std::string(" ") + tag_about(s.tag) : std::string()));
+        i.why = str(n.here ? "Read by the decoder" : g.why);
+        i.about = digital && !s.detail.empty() ? str(s.detail[0].title) : str(g.about + (s.tag != Tag::None ? std::string(" ") + tag_about(s.tag) : std::string()));
         i.mode = str(mode_name(g.mode));
         NSMutableArray* facts = [NSMutableArray array];
-        if (s.brief.here) {
+        if (const TetraDecoder::Live& r = s.tetra; r.here) {
+            int open = 0, coded = 0;
+            for (const TetraDecoder::Lane& a : r.lane)
+                if (a.use == TetraDecoder::Use::Voice) ++(a.encrypted == 1 || a.end_to_end ? coded : open);
+            [facts addObject:fact("Network", std::to_string(r.mcc) + "-" + std::to_string(r.mnc))];
+            [facts addObject:fact("Area", r.area >= 0 ? std::to_string(r.area) : "not yet")];
+            [facts addObject:fact("Calls now", std::to_string(open + coded))];
+            [facts addObject:fact("Encrypted", std::to_string(coded))];
+        } else if (n.here) {
+            [facts addObject:fact(n.nxdn ? "RAN" : "Colour code", n.code >= 0 ? std::to_string(n.code) : "not yet")];
+            [facts addObject:fact(n.group ? "Group" : "Called", n.to ? FdmaDecoder::address(n.nxdn, n.to) : "none")];
+            [facts addObject:fact("Talking", n.from ? FdmaDecoder::address(n.nxdn, n.from) : "nobody")];
+            [facts addObject:fact("Now", n.control ? "control" : n.encrypted ? "encrypted" : n.talking ? "speech" : n.data ? "data" : "quiet")];
+        } else if (s.brief.here) {
             [facts addObject:fact("Colour code", s.brief.colour)];
             [facts addObject:fact("Talkgroup", s.brief.group)];
             [facts addObject:fact("Talking", s.brief.from)];
@@ -288,7 +426,8 @@ public:
             [facts addObject:fact("Strength", fmt("%.0f dB", f.snr))];
         }
         i.facts = facts;
-        if (g.open != Openness::Plain) i.footnote = str(g.listen[0] ? g.listen : openness_note(g.open));
+        if (digital) i.footnote = @"Press I to learn what all of this means.";
+        else if (g.open != Openness::Plain) i.footnote = str(g.listen[0] ? g.listen : openness_note(g.open));
         else if (u.finding_.guesses.size() > 1) i.footnote = str("Or: " + u.finding_.guesses[1].name);
         return i;
     }
@@ -299,7 +438,7 @@ public:
         const Snapshot& s = u.snap_;
         if (u.monitor_) return s.open && s.snr > 8 ? "on air now" : "watching " + std::to_string(u.hits_.size()) + " channels";
         const int passes = u.scan_pass_base_ + s.scan_pass;
-        std::string t = passes ? "sweep " + std::to_string(passes + 1) + ", " + std::to_string(u.hits_.size()) + " found" + (s.comb ? ", noisy" : "") : "first sweep";
+        std::string t = passes ? "sweep " + std::to_string(passes + 1) + ", " + std::to_string(u.hits_.size()) + " found" + (s.deaf ? ", SDR is deaf" : s.comb ? ", noisy" : "") : "first sweep";
         if (!u.hits_.empty() && u.store_.scan.when && !s.scanning) {
             const long age = static_cast<long>(std::time(nullptr)) - u.store_.scan.when;
             if (age > 3600) t += age > 86400 ? ", from " + std::to_string(age / 86400) + " days ago" : ", from " + std::to_string(age / 3600) + " hours ago";
@@ -357,32 +496,65 @@ public:
         return o;
     }
 
-    // draw_saved.
+    // draw_saved: the lists to choose from, and the one open.
+    NSArray<SDRTab*>* saved_tabs() const {
+        NSMutableArray* out = [NSMutableArray array];
+        for (const Ui::SavedTabAt& t : u.saved_tabs()) {
+            SDRTab* o = [SDRTab new];
+            o.name = str(t.name);
+            o.count = t.count;
+            o.rgb = t.kind == Ui::SavedTab::Label ? label_ink(t.name) : kAmber;
+            [out addObject:o];
+        }
+        return out;
+    }
+    void pick_saved_tab(int at) {
+        // As the arrows do it on the original, so the history is put together the same way.
+        const int n = static_cast<int>(u.saved_tabs().size());
+        for (int i = 0; i < n && u.saved_tab() != at; ++i) key(Key::Right);
+    }
+    bool history() const { return u.saved_tab_ == Ui::SavedTab::History; }
     NSArray<SDRSaved*>* saved() const {
         NSMutableArray* out = [NSMutableArray array];
-        const size_t n = u.history_ ? u.recent_.size() : u.store_.bookmarks.size();
+        const bool history = this->history();
+        const std::vector<size_t> rows = history ? std::vector<size_t>{} : u.saved_rows();
+        const size_t n = history ? u.recent_.size() : rows.size();
         for (size_t i = 0; i < n; ++i) {
             SDRSaved* o = [SDRSaved new];
             o.row = static_cast<NSInteger>(i);
-            if (u.history_) {
+            o.labels = @"";
+            if (history) {
                 const LogEntry& e = u.recent_[i];
                 o.freq = e.freq;
                 o.name = str(quick_label(e.freq, e.bandwidth));
                 o.detail = str(clock_text(e.last, "today %H:%M", "%d %b %H:%M") + ", heard " + std::to_string(e.count) + (e.count == 1 ? " time" : " times"));
             } else {
-                const Bookmark& b = u.store_.bookmarks[i];
+                const Bookmark& b = u.store_.bookmarks[rows[i]];
                 o.freq = b.freq;
                 o.name = str(b.name);
-                o.detail = str(std::string(mode_name(b.mode)) + (b.pair > 0 ? ", with " + mhz(b.pair) : ""));
+                o.detail = str(b.pair > 0 ? "+" + mhz(b.pair) + " " + mode_name(b.mode) : std::string(mode_name(b.mode)));
                 o.priority = std::fabs(u.store_.scan_list.priority - b.freq) < 1;
                 o.skipped = u.store_.skipped(b.freq);
+                o.alert = b.bell;
                 o.sitting = u.scanner_ && std::fabs(u.visit_freq_ - b.freq) < 1;
                 o.talking = u.snap_.open && u.snap_.snr > 8;
+                // Its labels, except the one whose list this is.
+                std::string more;
+                for (const std::string& l : b.labels) {
+                    if (u.saved_tab_ == Ui::SavedTab::Label && l == u.saved_label_) continue;
+                    if (more.empty()) o.labelRgb = label_ink(l);
+                    more += (more.empty() ? "" : ", ") + l;
+                }
+                o.labels = str(more);
             }
             o.freqText = str(fmt("%.4f", o.freq / 1e6));
             [out addObject:o];
         }
         return out;
+    }
+    std::string saved_empty() const {
+        return history() ? "Signals found with Discover and Seek are remembered here."
+                         : "Press K while listening, or on a signal in Discover, to save it. Then T here gives it a label, such as Air or Work, and each label gets a list of its own. Tab, then D finds and labels signals by itself.";
     }
 
     // draw_busy.
@@ -416,65 +588,142 @@ public:
         return o;
     }
 
-    // draw_messages.
+    // draw_log: one frequency, or every one; and which of its lists.
+    bool log_here() const { return u.log_show_ == Ui::LogShow::Here; }
+    int log_list() const {
+        if (u.log_show_ == Ui::LogShow::Groups) return 2;
+        return (log_here() ? u.log_tab_ == 1 : u.log_show_ == Ui::LogShow::Messages) ? 1 : 0;
+    }
+    bool log_on() const { return log_here() ? u.set_.logs(u.log_freq_) : u.set_.logging(); }
+    std::string log_state() const {
+        if (const float t = u.log_.writing(); t >= 0) return "LOG " + clock_of(t);
+        if (u.deep_on() && u.deep_save_ != Ui::DeepKeep::Nothing) return "LOG: deep scan";
+        return log_on() ? log_here() || u.set_.log_all ? "LOG is on" : "LOG is on for " + std::to_string(u.set_.log_on.size()) : "Log is off";
+    }
+    NSArray<NSString*>* log_tabs() const {
+        if (log_here()) return @[ str("Recordings " + std::to_string(u.clip_rows().size())), str("Messages " + std::to_string(u.message_rows().size())) ];
+        return @[ @"By frequency", @"Recordings", @"Messages" ];
+    }
+    int log_tab() const { return log_here() ? u.log_tab_ : static_cast<int>(u.log_show_) - 1; }
+    void pick_log_tab(int at) {
+        for (int i = 0; i < 3 && log_tab() != at; ++i) key(Key::Right);
+    }
+
+    // draw_clips.
+    NSArray<SDRClip*>* clips() const {
+        NSMutableArray* out = [NSMutableArray array];
+        const bool with_freq = !log_here();
+        const std::vector<int> rows = u.clip_rows();
+        for (size_t r = 0; r < rows.size(); ++r) {
+            const Clip& x = u.clips_[static_cast<size_t>(rows[r])];
+            SDRClip* o = [SDRClip new];
+            o.row = static_cast<NSInteger>(r);
+            o.ident = x.id;
+            o.when = str(clock_text(x.when, "%H:%M:%S", "%d %b %H:%M"));
+            o.freqText = str(mhz(x.freq));
+            const size_t space = x.who.find(' ');
+            const std::string who = x.who.empty() ? with_freq ? u.place_name(x.freq) : x.mode == Mode::AM ? "Airband voice" : "Voice" : x.who.rfind("radio ", 0) == 0 ? x.who.substr(6) : x.who.substr(0, space);
+            std::string sub = x.who.empty() ? "" : x.who.rfind("radio ", 0) == 0 || space == std::string::npos ? "" : x.who.substr(space + 1) + " ";
+            if (!x.to.empty()) sub += "to " + x.to;
+            if (x.who.empty()) sub = x.tone > 0 ? fmt("Tone %.1f Hz", static_cast<double>(x.tone)) : x.dcs >= 0 ? fmt("Squelch code D%03.0f", x.dcs) : fmt("%.0f dB", static_cast<double>(x.snr));
+            o.who = str(who);
+            o.extra = str(sub);
+            const bool on = u.clip_playing_ == x.id;
+            o.length = str(clock_of((on ? u.snap_.play_at : x.seconds) + 0.5f));
+            std::vector<float> shape;
+            for (char d : x.shape) shape.push_back(static_cast<float>(d <= '9' ? d - '0' : d - 'a' + 10) / 15);
+            o.shape = floats(shape);
+            o.heard = x.heard;
+            o.playing = on;
+            [out addObject:o];
+        }
+        return out;
+    }
+    std::string clips_size() const {
+        double mb = 0;
+        for (int i : u.clip_rows()) mb += static_cast<double>(u.clips_[static_cast<size_t>(i)].seconds) * ClipLog::kRate * 2 / 1e6;
+        return fmt("%.1f MB", mb);
+    }
+
+    // draw_notes and draw_reading.
     NSArray<SDRMessage*>* messages() const {
         NSMutableArray* out = [NSMutableArray array];
-        for (size_t i = 0; i < u.messages_.size(); ++i) {
-            const Message& m = u.messages_[i];
+        const auto& all = u.messages_.all();
+        const std::vector<int> rows = u.message_rows();
+        for (size_t r = 0; r < rows.size(); ++r) {
+            const MessageLog::Entry& e = all[static_cast<size_t>(rows[r])];
+            const Message& m = e.m;
             SDRMessage* o = [SDRMessage new];
-            o.row = static_cast<NSInteger>(i);
-            o.from = str(m.from.empty() ? m.kind : m.from);
+            o.row = static_cast<NSInteger>(r);
+            o.from = str(sender(m));
             o.kind = str(m.kind);
             o.text = str(m.text);
             o.when = str(clock_text(m.time, "%H:%M:%S", "%d %b %H:%M"));
-            o.freqText = str(fmt("%.4f", m.freq / 1e6));
+            o.freqText = str(mhz(m.freq));
+            o.saved = e.saved;
+            o.state = e.saved ? @"saved" : @"gone when you close";
             if (m.picture) {
                 const Picture& p = *m.picture;
                 o.hasPicture = YES;
                 o.aspect = p.aspect;
                 o.progress = static_cast<float>(p.rows) / static_cast<float>(std::max(1, p.height));
-                o.text = str(p.done ? p.mode + ", " + std::to_string(p.rows) + " lines, saved in the pictures folder" : p.mode + ", coming in: " + std::to_string(p.rows) + " of " + std::to_string(p.height) + " lines");
+                o.text = str(p.done ? "A picture" : "Coming in: " + std::to_string(100 * p.rows / std::max(1, p.height)) + "%");
+                o.state = str(!p.done ? "coming in " + std::to_string(100 * p.rows / std::max(1, p.height)) + "%" : p.saved ? "saved" : "not saved");
             }
             [out addObject:o];
         }
         return out;
     }
+    const Picture* picture(NSInteger row) const {
+        const std::vector<int> rows = u.message_rows();
+        if (row < 0 || row >= static_cast<NSInteger>(rows.size())) return nullptr;
+        return u.messages_.all()[static_cast<size_t>(rows[static_cast<size_t>(row)])].m.picture.get();
+    }
 
-    // draw_log.
-    NSArray<SDRClip*>* clips() const {
+    // draw_groups.
+    NSArray<SDRGroup*>* groups() const {
         NSMutableArray* out = [NSMutableArray array];
-        for (const Clip& c : u.clips_) {
-            SDRClip* o = [SDRClip new];
-            o.ident = c.id;
-            o.when = str(clock_text(c.when, "%H:%M:%S", "%d %b %H:%M"));
-            o.freqText = str(fmt("%.4f", c.freq / 1e6));
-            const int b = u.store_.find_bookmark(c.freq, 1.5e3);
-            const KnownFreq* k = known_near(c.freq, 1.5e3);
-            o.who = str(b >= 0 ? u.store_.bookmarks[static_cast<size_t>(b)].name : k ? k->name : !airband_name(c.freq).empty() ? "Airband ch " + airband_name(c.freq) : band_at(c.freq).name);
-            o.extra = str(c.tone > 0 ? fmt("%.1f Hz", static_cast<double>(c.tone)) : c.dcs >= 0 ? fmt("D%03.0f", c.dcs) : "");
-            const int s = static_cast<int>(std::lround(c.seconds));
-            char len[16];
-            std::snprintf(len, sizeof len, "%d:%02d", s / 60, s % 60);
-            o.length = str(len);
-            o.heard = c.heard;
-            o.playing = u.clip_playing_ == c.id;
+        const auto& g = u.groups();
+        for (size_t i = 0; i < g.size(); ++i) {
+            const Ui::Group& x = g[i];
+            SDRGroup* o = [SDRGroup new];
+            o.row = static_cast<NSInteger>(i);
+            o.freq = x.freq;
+            o.freqText = str(fmt("%.3f", x.freq / 1e6));
+            o.name = str(u.place_name(x.freq));
+            o.counts = str(std::to_string(x.clips) + " recorded, " + std::to_string(x.messages) + (x.messages == 1 ? " message" : " messages"));
+            o.kind = str(x.kind);
+            o.ink = ink_of(x.ink);
+            NSMutableArray* hours = [NSMutableArray array];
+            for (int h : x.hours) [hours addObject:@(h)];
+            o.hours = hours;
             [out addObject:o];
         }
         return out;
     }
 
+    // draw_options, in its order. Rows are known by the number option() knows them by.
     NSArray<SDROption*>* options() const {
         NSMutableArray* out = [NSMutableArray array];
-        for (int i = 0; i < kOptions; ++i) {
+        for (int at = 0; at < kOptions; ++at) {
+            const int i = kOptionRows[at];
             SDROption* o = [SDROption new];
             o.row = i;
             o.name = str(kOptionNames[i]);
             o.note = str(kOptionNotes[i]);
+            // These two are about the Cardputer's screen. On a Mac they mean the display and its sleep.
+            if (i == 18) o.note = @"While the radio runs the Mac stays awake. Stays on: the display too. Otherwise the display sleeps as set in System Settings.";
+            if (i == 19) o.note = @"When the display sleeps or the Mac is locked. Stops: the radio rests too, unless it is recording, keeping a log or scanning.";
             o.isAction = action_row(i);
-            o.value = str(o.isAction ? (i == 11 && u.snap_.calibrating ? "Measuring" : "") : u.option_value(i));
+            o.value = str(o.isAction ? (i == 11 && u.snap_.calibrating ? "Measuring" : i == 16 ? u.option_value(i) : "") : u.option_value(i));
             [out addObject:o];
         }
         return out;
+    }
+    void change(int row, int dir) {
+        for (int at = 0; at < kOptions; ++at)
+            if (kOptionRows[at] == row) u.option_row_ = at;
+        u.option(row, dir);
     }
 
     // draw_sky.
@@ -490,12 +739,43 @@ public:
         return mhz(now.freq) + " MHz, " + (now.fast ? "80k" : "72k");
     }
 
+    // draw_entry and draw_label_name.
+    std::string entry_title() const {
+        switch (u.entry_) {
+            case Entry::Frequency: return "Go to a frequency";
+            case Entry::Name: return "Name this bookmark";
+            case Entry::Pair: return "Save which?";
+            case Entry::LabelName: return u.label_old_.empty() ? "New label" : "Another name for " + u.label_old_;
+            case Entry::ListName: return "Name of the scan list";
+            default: return "";
+        }
+    }
     std::string entry_note() const {
-        if (u.entry_ == Entry::Frequency) return "Go to frequency, " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g MHz", Source::kMax / 1e6);
-        if (u.entry_ == Entry::Name) return u.naming_ >= 0 && u.naming_ < static_cast<int>(u.store_.bookmarks.size()) ? mhz(u.store_.bookmarks[static_cast<size_t>(u.naming_)].freq) + " MHz" : "";
-        return mhz(u.set_.freq) + " and " + mhz(u.set_.watch) + " MHz";
+        switch (u.entry_) {
+            case Entry::Frequency: return "Go to frequency, " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g MHz", Source::kMax / 1e6);
+            case Entry::Name: return u.naming_ >= 0 && u.naming_ < static_cast<int>(u.store_.bookmarks.size()) ? mhz(u.store_.bookmarks[static_cast<size_t>(u.naming_)].freq) + " MHz" : "";
+            case Entry::Pair: return mhz(u.set_.freq) + " and " + mhz(u.set_.watch) + " MHz";
+            default: return "";
+        }
+    }
+    // What the empty field is for, or how to type into it.
+    std::string entry_hint() const {
+        switch (u.entry_) {
+            case Entry::Frequency: return "B or Space types the dot";
+            case Entry::LabelName: return "Work, Air, Neighbours...";
+            case Entry::ListName: return "Evening round";
+            default: return "";
+        }
     }
     std::string entry_text() const { return u.text_; }
+
+    // draw_explore, as the original draws it: the listening screen for what is heard.
+    NSData* listening(Canvas& c) const {
+        c.unclip();
+        c.clear(kInk);
+        u.draw_explore(c);
+        return rgba(c);
+    }
 };
 
 @implementation SDRRadio {
@@ -551,6 +831,17 @@ public:
     _engine->log_to(_clips.get());
     _engine->tap_to(_tap.get());
     _ui = std::make_unique<Ui>(*_engine, *_store, *_clips);
+    // The original finds the map beside the program, which on a Mac is in the app's Resources.
+    if (NSString* res = NSBundle.mainBundle.resourcePath) {
+        const std::string dir = std::string(res.fileSystemRepresentation) + "/map";
+        _ui->map_.open(dir + "/map.bin");
+        if (DIR* d = opendir(dir.c_str())) {
+            while (const dirent* e = readdir(d))
+                if (std::strncmp(e->d_name, "streets_", 8) == 0) _ui->streets_.open(dir + "/" + e->d_name);
+            closedir(d);
+        }
+    }
+    _ui->launcher(true, false);  // the sound can go on with the display asleep; the display can't be dimmed from here
     _mac = std::make_unique<MacUi>(*_ui);
     _canvas = std::make_unique<Canvas>();
     _saved_at = millis();
@@ -577,7 +868,9 @@ public:
 }
 
 - (BOOL)wantsToQuit { return _ui->quit(); }
-- (BOOL)keepAwake { return _ui->keep_awake(); }
+- (BOOL)keepAwake { return _mac->u.snap_.connected && !_ui->resting(); }
+- (BOOL)keepScreenOn { return self.keepAwake && _ui->screen().bright; }
+- (void)behind:(BOOL)on { _ui->behind(on); }
 
 // ---- keys
 
@@ -608,16 +901,24 @@ static Key key_of(SDRKey k) {
 - (SDRView)view { return static_cast<SDRView>(std::min<NSInteger>(self.rawView, SDRViewUnknown)); }
 - (void)setView:(SDRView)v { _mac->show(static_cast<MacUi::View>(v)); }
 - (SDREntry)entry { return static_cast<SDREntry>(_mac->u.entry_); }
+- (NSString*)entryTitle { return str(_mac->entry_title()); }
 - (NSString*)entryText { return str(_mac->entry_text()); }
 - (NSString*)entryNote { return str(_mac->entry_note()); }
+- (NSString*)entryHint { return str(_mac->entry_hint()); }
 - (NSString*)toast { return _mac->u.toast_until_ ? str(_mac->u.toast_) : nil; }
+- (BOOL)covered { return _mac->covered(); }
+- (SDRBanner*)banner { return _mac->banner(); }
+- (void)closeBanner { _mac->u.banner_until_ = 0, _mac->u.dirty_ = true; }
+- (NSString*)place { return str(_mac->u.store_.here().name); }
+- (BOOL)logging { return _mac->u.set_.logging(); }
+- (BOOL)deepRunning { return _mac->u.deep_.running(); }
+- (float)deepProgress { return static_cast<float>(_mac->u.deep_.progress(millis())); }
 - (BOOL)connected { return _mac->u.snap_.connected; }
 - (BOOL)calibrating { return _mac->u.snap_.calibrating; }
 - (BOOL)seeking { return _mac->u.snap_.seeking; }
 - (BOOL)scanning { return _mac->u.snap_.scanning; }
 - (NSString*)status { return str(_mac->u.snap_.status); }
 - (NSString*)device { return str(_mac->u.snap_.device); }
-- (NSInteger)unread { return _mac->u.unread_; }
 - (NSInteger)unheard { return _mac->u.clips_new_; }
 - (NSInteger)lost { return static_cast<NSInteger>(_mac->u.snap_.lost); }
 - (NSInteger)callsigns { return static_cast<NSInteger>(radio_ids::size()); }
@@ -638,13 +939,7 @@ static Key key_of(SDRKey k) {
 - (double)seekingAt { return _mac->u.snap_.scan_at; }
 - (NSData*)smallScreen {
     _ui->draw(*_canvas);
-    NSMutableData* d = [NSMutableData dataWithLength:Canvas::W * Canvas::H * 4];
-    uint8_t* o = static_cast<uint8_t*>(d.mutableBytes);
-    for (uint16_t p : _canvas->px) {
-        const int r = p >> 11, g = p >> 5 & 63, b = p & 31;
-        *o++ = static_cast<uint8_t>(r << 3 | r >> 2), *o++ = static_cast<uint8_t>(g << 2 | g >> 4), *o++ = static_cast<uint8_t>(b << 3 | b >> 2), *o++ = 255;
-    }
-    return d;
+    return rgba(*_canvas);
 }
 
 // ---- listening
@@ -700,6 +995,13 @@ static Key key_of(SDRKey k) {
 - (BOOL)open { return _mac->u.snap_.open; }
 - (float)snr { return std::max(0.f, _mac->u.snap_.snr); }
 - (NSArray<SDRChip*>*)chips { return _mac->chips(); }
+- (SDRChip*)kind { return _mac->kind(); }
+- (BOOL)waterfallOnly { return _mac->u.set_.waterfall; }
+- (NSData*)listening { return _mac->listening(*_canvas); }
+- (void)toggleWaterfall {
+    if (self.view != SDRViewExplore) self.view = SDRViewExplore;
+    _mac->key('y');
+}
 - (NSArray<SDRMark*>*)marks { return _mac->marks(); }
 - (double)passLow {
     const Settings& s = _mac->u.set_;
@@ -746,7 +1048,7 @@ static Key key_of(SDRKey k) {
 - (NSInteger)focus { return _mac->u.watch_focus_; }
 - (NSString*)dualState {
     const Snapshot& s = _mac->u.snap_;
-    return s.hushed || s.watch_hushed ? @"DMR left out" : s.together ? @"Both at once" : @"Taking turns";
+    return s.hushed || s.watch_hushed ? @"Digital left out" : s.together ? @"Both at once" : @"Taking turns";
 }
 - (void)toggleDual {
     if (self.view != SDRViewExplore) self.view = SDRViewExplore;
@@ -783,6 +1085,11 @@ static Key key_of(SDRKey k) {
 - (NSString*)sweepTitle { return str(_mac->sweep_band().name); }
 - (NSString*)sweepState { return str(_mac->sweep_state()); }
 - (NSString*)sweepNote { return str(_mac->sweep_band().note); }
+- (NSString*)sweepEmpty {
+    const Snapshot& s = _mac->u.snap_;
+    if (!s.scan_pass) return @"Sweeping";
+    return s.deaf ? @"The SDR stopped hearing. Unplug it for 10 s." : s.comb ? @"Only interference so far. Try moving the antenna." : @"Nothing yet. Still listening.";
+}
 - (NSString*)sortName { return str(kSortNames[static_cast<int>(_mac->u.sort_)]); }
 - (double)sweepLow { return _mac->u.snap_.scan_lo; }
 - (double)sweepHigh { return _mac->u.snap_.scan_hi; }
@@ -813,50 +1120,55 @@ static Key key_of(SDRKey k) {
     _mac->u.dirty_ = true;
 }
 
-// ---- bookmarks and history
+// ---- bookmarks, by label, and history
 
-- (BOOL)history { return _mac->u.history_; }
-- (void)setHistory:(BOOL)on {
-    if (on != _mac->u.history_) _mac->key(Key::Right);
-}
+- (NSArray<SDRTab*>*)savedTabs { return _mac->saved_tabs(); }
+- (NSInteger)savedTab { return _mac->u.saved_tab(); }
+- (void)setSavedTab:(NSInteger)i { _mac->pick_saved_tab(static_cast<int>(i)); }
+- (BOOL)history { return _mac->history(); }
 - (NSArray<SDRSaved*>*)saved { return _mac->saved(); }
 - (NSInteger)pickedSaved { return _mac->u.saved_row_; }
 - (void)setPickedSaved:(NSInteger)row { _mac->u.saved_row_ = static_cast<int>(row), _mac->u.dirty_ = true; }
+- (NSString*)savedEmpty { return str(_mac->saved_empty()); }
 - (BOOL)scanningBookmarks { return _mac->u.scanner_; }
+- (BOOL)labelOpen { return _mac->u.saved_tab_ == Ui::SavedTab::Label; }
 - (SDRBusy*)busy { return _mac->busy(); }
 - (void)closeBusy { _mac->u.busy_card_ = false, _mac->u.dirty_ = true; }
 
-// ---- messages
+// ---- the log
 
+- (BOOL)logHere { return _mac->log_here(); }
+- (NSString*)logFreqText { return str(mhz(_mac->u.log_freq_)); }
+- (NSString*)logState { return str(_mac->log_state()); }
+- (BOOL)logOn { return _mac->log_on(); }
+- (BOOL)logWriting { return _mac->u.log_.writing() >= 0; }
+- (NSArray<NSString*>*)logTabs { return _mac->log_tabs(); }
+- (NSInteger)logTab { return _mac->log_tab(); }
+- (void)setLogTab:(NSInteger)i { _mac->pick_log_tab(static_cast<int>(i)); }
+- (NSInteger)logList { return _mac->log_list(); }
+- (NSArray<SDRClip*>*)clips { return _mac->clips(); }
 - (NSArray<SDRMessage*>*)messages { return _mac->messages(); }
-- (NSInteger)pickedMessage { return _mac->u.message_row_; }
-- (void)setPickedMessage:(NSInteger)row { _mac->u.message_row_ = static_cast<int>(row), _mac->u.dirty_ = true; }
+- (NSArray<SDRGroup*>*)groups { return _mac->groups(); }
+- (NSString*)clipsSize { return str(_mac->clips_size()); }
+- (NSInteger)pickedRow { return _mac->u.log_row_; }
+- (void)setPickedRow:(NSInteger)row { _mac->u.log_row_ = static_cast<int>(row), _mac->u.reading_ = false, _mac->u.delete_until_ = 0, _mac->u.dirty_ = true; }
+- (NSInteger)playingClip { return _mac->u.clip_playing_; }
+- (float)playProgress { return _mac->u.snap_.play_length > 0 ? std::clamp(_mac->u.snap_.play_at / _mac->u.snap_.play_length, 0.f, 1.f) : 0; }
+- (NSInteger)unread { return _mac->u.unread_; }
+- (void)logEverywhere { _mac->key('a'); }
 - (CGImageRef)copyPicture:(NSInteger)row {
-    if (row < 0 || row >= static_cast<NSInteger>(_mac->u.messages_.size())) return nullptr;
-    const auto& p = _mac->u.messages_[static_cast<size_t>(row)].picture;
+    const Picture* p = _mac->picture(row);
     if (!p) return nullptr;
     std::vector<uint8_t> rgb = p->copy();
     rgb.resize(static_cast<size_t>(Picture::kWidth) * static_cast<size_t>(p->height) * 3);
     return image(rgb, Picture::kWidth, p->height);
 }
 
-// ---- transmission log
-
-- (NSArray<SDRClip*>*)clips { return _mac->clips(); }
-- (NSInteger)pickedClip { return _mac->u.clip_id_; }
-- (void)setPickedClip:(NSInteger)i { _mac->u.clip_id_ = i, _mac->u.dirty_ = true; }
-- (NSInteger)playingClip { return _mac->u.clip_playing_; }
-- (float)playProgress { return _mac->u.snap_.play_length > 0 ? std::clamp(_mac->u.snap_.play_at / _mac->u.snap_.play_length, 0.f, 1.f) : 0; }
-- (BOOL)logOn { return _mac->u.set_.clips; }
-
 // ---- options and help
 
 - (NSArray<SDROption*>*)options { return _mac->options(); }
-- (NSInteger)pickedOption { return _mac->u.option_row_; }
-- (void)change:(NSInteger)row by:(NSInteger)d {
-    _mac->u.option_row_ = static_cast<int>(row);
-    _mac->u.option(static_cast<int>(row), static_cast<int>(d));
-}
+- (NSInteger)pickedOption { return kOptionRows[std::clamp(_mac->u.option_row_, 0, kOptions - 1)]; }
+- (void)change:(NSInteger)row by:(NSInteger)d { _mac->change(static_cast<int>(row), static_cast<int>(d)); }
 - (NSArray<NSString*>*)helpTitles { return list(kHelpHeads, kHelpPages); }
 - (NSArray<SDRFact*>*)helpPage:(NSInteger)page {
     NSMutableArray* a = [NSMutableArray array];

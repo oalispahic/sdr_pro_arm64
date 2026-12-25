@@ -15,6 +15,19 @@ struct Main: View {
         }
         .background(Ink.ink)
         .ignoresSafeArea()
+        .overlay {
+            // The keys behind Tab, a picker or the deep scan's card: as the original draws them, keys and all.
+            if r.covered {
+                ZStack {
+                    Color.black.opacity(0.55)
+                    if let image = smallImage(r.smallScreen) {
+                        Image(decorative: image, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit).frame(maxWidth: 960)
+                            .clipShape(RoundedRectangle(cornerRadius: 10)).padding(40)
+                    }
+                }
+            }
+        }
+        .overlay(alignment: .top) { if let b = r.banner { Banner(b: b).padding(.top, 14).padding(.leading, 216) } }
         .overlay(alignment: .bottom) {
             if let t = r.toast {
                 Text(t).font(.system(size: 13, weight: .medium)).foregroundStyle(Ink.text)
@@ -23,7 +36,7 @@ struct Main: View {
                     .padding(.bottom, 48).allowsHitTesting(false)
             }
         }
-        .overlay { if r.entry != .none { Entry() } }
+        .overlay { if r.entry != .none && !r.covered { Entry() } }
         .overlay { if let b = r.busy { BusyHours(busy: b) } }
         .overlay {
             if r.quitHold > 0 {
@@ -39,45 +52,91 @@ struct Main: View {
 
 struct Sidebar: View {
     @EnvironmentObject var radio: Radio
-    private struct Place { let view: SDRView, name: String, icon: String, key: String }
-    private let places: [Place] = [
-        .init(view: .explore, name: "Listen", icon: "waveform", key: "Esc"),
-        .init(view: .discover, name: "Discover", icon: "dot.radiowaves.left.and.right", key: "D"),
-        .init(view: .bands, name: "Bands", icon: "square.stack.3d.up", key: "N"),
-        .init(view: .saved, name: "Bookmarks", icon: "bookmark", key: "L"),
-        .init(view: .messages, name: "Messages", icon: "text.bubble", key: "J"),
-        .init(view: .log, name: "Transmissions", icon: "waveform.badge.mic", key: "X"),
-        .init(view: .data, name: "Signal data", icon: "waveform.path.ecg", key: "Y"),
-        .init(view: .hunt, name: "Finder", icon: "location.viewfinder", key: "I"),
-        .init(view: .sky, name: "Weather pictures", icon: "cloud.sun", key: ""),
-        .init(view: .options, name: "Options", icon: "slider.horizontal.3", key: "O"),
-        .init(view: .help, name: "Help", icon: "questionmark.circle", key: "H"),
+    struct Place { let view: SDRView, name: String, icon: String, key: String }
+    // In the order of the original's sections behind Tab: listen, map, discover, log, learn, friends.
+    static let places: [[Place]] = [
+        [.init(view: .explore, name: "Listen", icon: "waveform", key: "Esc"),
+         .init(view: .map, name: "Map", icon: "map", key: "G"),
+         .init(view: .saved, name: "Bookmarks", icon: "bookmark", key: "L"),
+         .init(view: .scan, name: "Scanner", icon: "arrow.triangle.2.circlepath", key: "Tab S"),
+         .init(view: .alerts, name: "Alerts", icon: "bell", key: "Tab A"),
+         .init(view: .places, name: "Places", icon: "mappin.and.ellipse", key: "Tab P")],
+        [.init(view: .discover, name: "Discover", icon: "dot.radiowaves.left.and.right", key: "D"),
+         .init(view: .deep, name: "Deep scan", icon: "scope", key: "Tab D"),
+         .init(view: .bands, name: "Bands", icon: "square.stack.3d.up", key: "N"),
+         .init(view: .hunt, name: "Finder", icon: "location.viewfinder", key: "Tab F"),
+         .init(view: .data, name: "Signal data", icon: "waveform.path.ecg", key: "Tab W"),
+         .init(view: .sky, name: "Weather pictures", icon: "cloud.sun", key: "")],
+        [.init(view: .log, name: "Log", icon: "waveform.badge.mic", key: "J"),
+         .init(view: .past, name: "Past hours", icon: "clock.arrow.circlepath", key: "Tab T"),
+         .init(view: .stats, name: "Busy times", icon: "chart.bar", key: "Tab B")],
+        [.init(view: .learn, name: "Learn", icon: "graduationcap", key: "H"),
+         .init(view: .friends, name: "Friends", icon: "person.2", key: "Tab 6"),
+         .init(view: .options, name: "Options", icon: "slider.horizontal.3", key: "O"),
+         .init(view: .help, name: "Keys", icon: "keyboard", key: "")],
     ]
     var body: some View {
         let r = radio.r
         VStack(alignment: .leading, spacing: 2) {
-            Text("SDR Pro").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(Ink.amber).padding(.leading, 10).padding(.top, 40).padding(.bottom, 12)
-            ForEach(places, id: \.name) { p in
-                let here = r.view == p.view || (p.view == .bands && r.view == .about)
-                Button { radio.act { $0.view = p.view } } label: {
-                    HStack(spacing: 9) {
-                        Image(systemName: p.icon).frame(width: 18).foregroundStyle(here ? Ink.amber : Ink.dim)
-                        Text(p.name).foregroundStyle(here ? Ink.text : Ink.dim)
-                        Spacer(minLength: 0)
-                        let n = p.view == .messages ? r.unread : p.view == .log ? r.unheard : 0
-                        if n > 0 { Tag(text: n > 999 ? "999+" : "\(n)", ink: Ink.mint, filled: true) } else if !p.key.isEmpty { KeyCap(p.key) }
+            Text("SDR Pro").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(Ink.amber).padding(.leading, 10).padding(.top, 40).padding(.bottom, 4)
+            Text(r.place).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1).padding(.leading, 10).padding(.bottom, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(Sidebar.places.enumerated()), id: \.offset) { i, group in
+                        if i > 0 { Divider().overlay(Ink.line).padding(.vertical, 5).padding(.horizontal, 10) }
+                        ForEach(group, id: \.name) { p in Row(p: p) }
                     }
-                    .font(.system(size: 13, weight: here ? .semibold : .regular))
-                    .lineLimit(1).padding(.horizontal, 10).frame(height: 32)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(here ? Ink.raised : .clear))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
-            Spacer()
+            .scrollIndicators(.never)
             Receiver()
         }
         .padding(10).frame(width: 216).background(Ink.panel)
+    }
+
+    private struct Row: View {
+        @EnvironmentObject var radio: Radio
+        let p: Place
+        var body: some View {
+            let r = radio.r
+            let here = r.view == p.view || (p.view == .bands && r.view == .about) || (p.view == .scan && r.view == .lists)
+            let n = p.view == .log ? r.unread + r.unheard : 0
+            Button { radio.act { $0.view = p.view } } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: p.icon).frame(width: 18).foregroundStyle(here ? Ink.amber : Ink.dim)
+                    Text(p.name).foregroundStyle(here ? Ink.text : Ink.dim)
+                    Spacer(minLength: 0)
+                    if p.view == .deep && r.deepRunning { ProgressView(value: Double(r.deepProgress)).tint(Ink.amber).frame(width: 40) }
+                    else if n > 0 { Tag(text: n > 999 ? "999+" : "\(n)", ink: Ink.mint, filled: true) }
+                    else if p.view == .log && r.logging { Tag(text: "LOG", ink: Ink.rose, filled: false) }
+                    else if !p.key.isEmpty { KeyCap(p.key) }
+                }
+                .font(.system(size: 13, weight: here ? .semibold : .regular))
+                .lineLimit(1).padding(.horizontal, 10).frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 7).fill(here ? Ink.raised : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// draw_banner: somebody or something on the alert list is on the air.
+struct Banner: View {
+    @EnvironmentObject var radio: Radio
+    let b: SDRBanner
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bell.fill").foregroundStyle(Ink.ink).frame(width: 30, height: 30).background(Circle().fill(Ink.amber))
+            VStack(alignment: .leading, spacing: 2) {
+                HStack { Text(b.who).font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.text); if !b.freqText.isEmpty { Text(b.freqText).monospacedDigit().foregroundStyle(Ink.amber) } }
+                Text(b.text).font(.system(size: 12)).foregroundStyle(Ink.text).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if !b.keys.isEmpty { Act(b.keys, key: "Enter", on: true) { radio.press(.enter) } }
+            Act("Close", key: "Esc") { radio.act { $0.closeBanner() } }
+        }
+        .padding(12).frame(width: 560).background(RoundedRectangle(cornerRadius: 12).fill(Ink.panel)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Ink.amber))
     }
 }
 
@@ -120,7 +179,10 @@ struct Header: View {
                         .font(.system(size: 11, weight: .medium)).padding(.leading, 6)
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(r.station).font(.system(size: 20, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                    HStack(spacing: 8) {
+                        SwiftTag(r.kind)
+                        Text(r.station).font(.system(size: 20, weight: .semibold)).foregroundStyle(Ink.text).lineLimit(1)
+                    }
                     Text(r.info).font(.system(size: 12)).foregroundStyle(Ink.dim).lineLimit(1).help(r.info)
                     HStack(spacing: 5) { ForEach(Array(r.chips.enumerated()), id: \.offset) { _, c in SwiftTag(c) } }.frame(height: 18)
                 }
@@ -153,7 +215,8 @@ private struct Controls: View {
             Slider(value: Binding(get: { Double(r.volume) }, set: { v in radio.act { $0.volume = Int(v.rounded()) } }), in: 0...10).frame(width: names ? 120 : 70).tint(Ink.amber).help("Volume (V and B)")
             Act(r.recording ? "Stop" : "Record", on: r.recording, ink: Ink.rose) { radio.act { $0.record() } }
             Act("Bookmark") { radio.act { $0.bookmark() } }.help("Save this frequency (K)")
-            Act("Dual", on: r.dual, ink: Ink.sky) { radio.act { $0.toggleDual() } }
+            Act("Dual", on: r.dual, ink: Ink.sky) { radio.act { $0.toggleDual() } }.help("Two frequencies at once (U U)")
+            Act("Log", on: r.logging, ink: Ink.rose) { radio.press(.tab); radio.key("x") }.help("Keep what is said and sent here (Tab X)")
         }
     }
 }
@@ -288,25 +351,32 @@ struct Digits: NSViewRepresentable {
 struct Footer: View {
     @EnvironmentObject var radio: Radio
     private var hints: [(String, String)] {
-        switch radio.r.view {
-        case .explore: return [("← →", "Tune"), ("↑ ↓", "Seek"), ("0-9", "Go to a frequency"), ("Enter", "Identify"), ("W E", "Zoom"), ("P", "Peak hold"), ("T", "Colours"), ("H", "All keys")]
+        let r = radio.r
+        switch r.view {
+        case .explore: return [("← →", "Tune"), ("↑ ↓", "Seek"), ("0-9", "Go to a frequency"), ("Enter", "Identify"), ("Y", "View"), ("W E", "Zoom"), ("G", "Map"), ("H", "Learn"), ("Tab", "Keys")]
         case .discover: return [("↑ ↓", "Pick"), ("Enter", "Listen"), ("← →", "Next band"), ("M", "Watch"), ("S", "Sort"), ("R", "Again"), ("W", "Everything"), ("B", "Busy hours"), ("K", "Bookmark")]
-        case .bands, .about: return [("↑ ↓", "Pick"), ("Enter", "Sweep"), ("T", "Tune there"), ("W", "Weather pictures")]
-        case .saved: return radio.r.history ? [("↑ ↓", "Pick"), ("Enter", "Listen"), ("K", "Bookmark"), ("B", "Busy hours"), ("←", "Bookmarks")] : [("↑ ↓", "Pick"), ("Enter", "Listen"), ("M", "Scan"), ("S", "Leave out"), ("P", "Priority"), ("R", "Rename"), ("D D", "Delete"), ("B", "Busy hours"), ("→", "History")]
-        case .messages: return [("↑ ↓", "Pick"), ("Enter", "Go there"), ("C", "Clear")]
-        case .log: return [("↑ ↓", "Pick"), ("Enter", "Play"), ("A", "Play all new"), ("T", "Tune there"), ("D", "Delete"), ("Z Z", "Empty the log")]
+        case .bands, .about: return [("↑ ↓", "Pick"), ("I", "About"), ("Enter", "Sweep"), ("T", "Tune there"), ("W", "Weather pictures")]
+        case .saved: return r.history ? [("↑ ↓", "Pick"), ("Enter", "Listen"), ("K", "Save"), ("B", "Busy hours"), ("← →", "Lists")]
+            : [("← →", "Lists"), ("T", "Label"), ("A", "Alert"), ("M", r.scanningBookmarks ? "Stop" : "Scan"), ("R", "Name"), ("D D", "Delete"), ("S", "Skip"), ("P", "First"), ("W", "What to scan"), ("G", "Places")]
+        case .log:
+            if r.playingClip != 0 { return [("Enter", "Stop"), ("Tab C", "Cleaner"), ("V", "Quieter"), ("B", "Louder"), ("Esc", "Back")] }
+            switch r.logList {
+            case 2: return [("Enter", "Open"), ("← →", "By time"), ("T", "Tune"), ("D D", "Delete"), ("A", "This one"), ("Esc", "Back")]
+            case 1: return [("Enter", "Read"), ("T", "Tune"), ("D", "Delete"), ("A", r.logHere ? "All" : "This one"), ("← →", "Recordings"), ("Esc", "Back")]
+            default: return [("Enter", "Play"), ("P", "Play new"), ("T", "Tune"), ("D", "Delete"), ("A", r.logHere ? "All" : "This one"), ("← →", "Messages"), ("Esc", "Back")]
+            }
         case .data: return [("← →", "Change view")]
-        case .hunt: return [("← →", "Tune"), ("Enter", "New best"), ("T", "Beeps or sound"), ("V B", "Volume")]
+        case .hunt: return [("← →", "Tune"), ("Enter", "New best"), ("T", "Beeps or sound"), ("S", "On the map"), ("Esc", "Back")]
         case .sky: return [("← →", "Another satellite"), ("S", "Save")]
-        case .options: return [("↑ ↓", "Pick"), ("← →", "Change"), ("Enter", "Do it")]
-        case .help: return [("← →", "Page")]
-        default: return []
+        case .options: return [("↑ ↓", "Choose"), ("← →", "Change"), ("Esc", "Back")]
+        case .help: return [("← →", "Page"), ("Esc", "Learn")]
+        default: return [("Tab", "Keys"), ("Esc", "Back"), ("", "This screen is drawn as on the handheld. Its keys are shown at the bottom of it.")]
         }
     }
     var body: some View {
         HStack(spacing: 14) {
             ForEach(Array(hints.enumerated()), id: \.offset) { _, h in
-                HStack(spacing: 5) { KeyCap(h.0); Text(h.1).font(.system(size: 11)).foregroundStyle(Ink.dim) }
+                HStack(spacing: 5) { if !h.0.isEmpty { KeyCap(h.0) }; Text(h.1).font(.system(size: 11)).foregroundStyle(Ink.dim) }
             }
             Spacer()
         }
@@ -322,23 +392,26 @@ struct Entry: View {
         ZStack {
             Color.black.opacity(0.45).onTapGesture { radio.press(.esc) }
             VStack(alignment: .leading, spacing: 14) {
-                Text(r.entry == .pair ? "Save which?" : r.entry == .name ? "Name this bookmark" : "Go to a frequency").font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text)
+                Text(r.entryTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text)
                 if r.entry != .pair {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(r.entryText).foregroundStyle(Ink.amber)
                         Rectangle().fill(Ink.amber).frame(width: 2, height: 28)
+                        if r.entryText.isEmpty && r.entry != .frequency { Text(r.entryHint).foregroundStyle(Ink.line) }
                         Spacer()
                         if r.entry == .frequency { Text("MHz").font(.system(size: 14)).foregroundStyle(Ink.dim) }
                     }
-                    .font(.system(size: r.entry == .name ? 24 : 34, weight: .light)).monospacedDigit()
+                    .font(.system(size: r.entry == .frequency ? 34 : 24, weight: .light)).monospacedDigit()
                     .padding(12).background(RoundedRectangle(cornerRadius: 8).fill(Ink.ink))
                 }
-                Text(r.entryNote).font(.system(size: 12)).foregroundStyle(Ink.dim)
+                if !r.entryNote.isEmpty { Text(r.entryNote).font(.system(size: 12)).foregroundStyle(Ink.dim) }
+                if r.entry == .frequency { Text(r.entryHint).font(.system(size: 11)).foregroundStyle(Ink.dim) }
                 HStack {
                     Spacer()
                     Act("Cancel", key: "Esc") { radio.press(.esc) }
                     if r.entry == .pair { Act("Just this one", key: "1") { radio.key("1") } }
-                    Act(r.entry == .pair ? "Both" : r.entry == .name ? "Save" : "Go", key: "Enter", on: true) { radio.press(.enter) }
+                    if r.entry == .name { Act("Save, then labels", key: "Tab") { radio.press(.tab) } }
+                    Act(r.entry == .pair ? "Both" : r.entry == .frequency ? "Go" : r.entry == .name ? "Save" : "OK", key: "Enter", on: true) { radio.press(.enter) }
                 }
             }
             .padding(20).frame(width: 440).background(RoundedRectangle(cornerRadius: 14).fill(Ink.panel)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.line))
