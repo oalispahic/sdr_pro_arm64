@@ -89,13 +89,6 @@ struct Tag: View {
     }
 }
 
-/// The original's small screen, 320 by 170, as RGBA.
-func smallImage(_ data: Data) -> CGImage? {
-    guard data.count == 320 * 170 * 4, let provider = CGDataProvider(data: data as CFData) else { return nil }
-    return CGImage(width: 320, height: 170, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 1280, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-}
-
 struct Nothing: View {
     let title: String, note: String
     var body: some View {

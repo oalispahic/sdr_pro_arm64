@@ -13,8 +13,7 @@ typedef NS_ENUM(NSInteger, SDRView) {
     SDRViewExplore, SDRViewDiscover, SDRViewBands, SDRViewSaved, SDRViewOptions, SDRViewHelp, SDRViewData, SDRViewAbout, SDRViewHunt, SDRViewSky, SDRViewLog,
     SDRViewLearn, SDRViewMap, SDRViewWelcome, SDRViewScan, SDRViewAlerts, SDRViewPlaces, SDRViewPast, SDRViewStats, SDRViewLists, SDRViewDeep, SDRViewFriends, SDRViewUnknown
 };
-// In the order of Ui::Entry. Frequency, Name, Pair and the two names typed for labels and lists are drawn here;
-// the others are drawn as the original does.
+// In the order of Ui::Entry.
 typedef NS_ENUM(NSInteger, SDREntry) {
     SDREntryNone, SDREntryFrequency, SDREntryName, SDREntryPair, SDREntryTown, SDREntryWho, SDREntryWhoName, SDREntryLabels, SDREntryLabelName, SDREntryListName,
     SDREntryPlaceName, SDREntryPlaceCopy, SDREntryPlaceFar
@@ -114,6 +113,36 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property NSArray<NSNumber *> *looks, *share;  // 24 each
 @end
 
+// A row of any of the newer lists. What a screen has no use for stays empty.
+@interface SDRRow : NSObject
+@property NSInteger row;  // in the list shown
+@property double freq;
+@property NSString *freqText, *name, *note, *tail, *kind;
+@property uint32_t rgb;       // of its mark, 0xRRGGBB, 0 for none
+@property SDRInk tailInk;
+@property NSInteger ticked;   // -1 where there is nothing to tick
+@property BOOL here, bell, muted, faint;
+@property float share;        // 0 to 1 as a bar, below 0 for none
+@end
+
+typedef NS_ENUM(NSInteger, SDRSymbol) { SDRSymbolDot, SDRSymbolHome, SDRSymbolAircraft, SDRSymbolShip, SDRSymbolBalloon, SDRSymbolLanding, SDRSymbolSource };
+
+@interface SDRStation : NSObject  // on the map
+@property NSString *ident, *name, *note, *tail;
+@property uint32_t rgb;
+@property SDRSymbol symbol;
+@property double lat, lon, course;
+@property BOOL placed, live, fresh, picked;
+@property NSData *track;  // doubles, latitude and longitude in turn
+@end
+
+@interface SDRShape : NSObject  // drawn over the map: where a direction points, the likely area, a reading
+@property NSData *points;       // doubles, latitude and longitude in turn. One point alone is a spot
+@property uint32_t rgb;
+@property float fill, line;     // how strong the inside is, how wide the edge
+@property NSString *text;
+@end
+
 @interface SDRRadio : NSObject
 - (instancetype)initWithFolder:(NSString *)folder simulated:(BOOL)simulated sound:(BOOL)sound callsigns:(nullable NSString *)callsigns;
 - (BOOL)tick;  // moves everything on; true when something worth drawing has changed
@@ -134,8 +163,7 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) SDREntry entry;
 @property(readonly) NSString *entryTitle, *entryText, *entryNote, *entryHint;
 @property(readonly, nullable) NSString *toast;
-// The original has something over the screen that this app doesn't draw: the keys behind Tab, a picker, the
-// deep scan's card. smallScreen shows it, and the keys work on it as on the original.
+// The original has something over the screen that this app doesn't draw: the keys behind Tab. copyOriginal shows it, and the keys work on it as on the original.
 @property(readonly) BOOL covered;
 @property(readonly, nullable) SDRBanner *banner;
 - (void)closeBanner;
@@ -149,7 +177,6 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) NSInteger callsigns;  // how many DMR radios the list names
 - (BOOL)useCallsigns:(NSString *)file;     // RadioID.net's user.csv; keeps it in the folder. Any thread
 @property(readonly) double reachLow, reachHigh, seekingAt;
-@property(readonly) NSData *smallScreen;  // 320 x 170 RGBA: how the original draws the present view
 
 // ---- listening
 @property(readonly) double freq, step;
@@ -163,7 +190,6 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 @property(readonly) NSArray<SDRChip *> *chips;
 @property(readonly) SDRChip *kind;            // what the listening screen is for: FM, VOICE, DMR, TETRA...
 @property(readonly) BOOL waterfallOnly;       // Y: the spectrum instead of the listening screen
-@property(readonly) NSData *listening;        // 320 x 170 RGBA: the original's listening screen
 - (void)toggleWaterfall;
 @property(readonly) NSArray<SDRMark *> *marks;
 @property(readonly) double passLow, passHigh;  // the slice being heard
@@ -278,6 +304,104 @@ typedef NS_ENUM(NSInteger, SDRInk) { SDRInkText, SDRInkDim, SDRInkAmber, SDRInkR
 - (void)setGain:(NSInteger)tenths automatic:(BOOL)automatic;
 - (void)setBiasTee:(BOOL)on;
 - (void)setDirectSampling:(BOOL)on;
+@end
+
+// The offline map at any size. It has its own hold on the map files, so it may draw on another thread.
+@interface SDRMap : NSObject
+@property(readonly) BOOL ready;
+@property(atomic) NSInteger wanted;  // a drawing with another number gives up
+- (nullable CGImageRef)copyLat:(double)lat lon:(double)lon per:(double)km width:(double)w height:(double)h scale:(double)scale number:(NSInteger)n CF_RETURNS_RETAINED;
+@end
+
+// The screens that came with the original's 0.13, in More.mm.
+@interface SDRRadio (More)
+// How the original draws the present view, or its listening screen without the lines of text above and below
+// that this app has elsewhere. Drawn at `scale` pixels for each of its own.
+- (nullable CGImageRef)copyOriginal:(double)scale CF_RETURNS_RETAINED;
+- (nullable CGImageRef)copyListening:(double)scale CF_RETURNS_RETAINED;
+
+// ---- things to choose from while typing
+@property(readonly) NSArray<SDRRow *> *entryRows;  // towns and streets, labels, or the choices 1 and 2
+@property NSInteger pickedEntryRow;
+@property NSInteger whoKind;                       // talkgroup, radio, callsign
+
+// ---- the map
+@property(readonly) BOOL mapReady, mapEverywhere, mapHome;
+@property(readonly) NSInteger mapPage;             // live, one station, where am I, turning, a source
+@property(readonly) NSString *mapKey;              // changes when the map should show another part
+@property(readonly) double mapZoom;                // the width W and E picked, 0 to fit
+@property(readonly) double mapLat, mapLon, mapAcross, mapDown;  // what it should show, in km
+@property(readonly) double homeLat, homeLon;
+@property(readonly) NSArray<SDRStation *> *stations;
+@property NSString *pickedStation;
+@property(readonly) NSString *mapTitle, *mapText, *mapNote, *mapHint;
+@property(readonly) SDRInk mapInk;
+@property(readonly) NSArray<SDRFact *> *mapFacts;
+@property(readonly) NSArray<SDRShape *> *mapShapes;
+@property(readonly) BOOL mapPickedSource, whereNew, whereTurn, whereLevel, turnFound, turnDone, turnAny;
+- (void)setWhereLat:(double)lat lon:(double)lon km:(double)km;
+@property(readonly) float measuring;               // 0 to 1 while a strength is taken, below 0 otherwise
+@property(readonly) NSArray<NSNumber *> *turnLevels;  // 8, 0 to 1, below 0 for those not taken
+@property(readonly) NSInteger turnWay;
+@property(readonly) double turnDegrees;
+
+// ---- the scanner
+@property(readonly) BOOL scanOn, scanLive, scanStopped, scanHeld, scanGroup;
+@property(readonly) NSString *scanWhat, *scanState, *scanFreqText, *scanName, *scanWho, *scanTo, *scanCalls;
+@property(readonly) NSArray<SDRRow *> *scanChannels, *scanStops;
+- (void)listenTo:(SDRRow *)row;                    // tunes there and ends the scan
+
+// ---- what to scan
+@property(readonly) NSArray<SDRRow *> *lists;
+@property NSInteger pickedList;
+@property(readonly, nullable) NSString *listEdited;  // the list whose contents are open
+@property(readonly) BOOL listOwn;                    // the one picked can be changed
+
+// ---- alerts
+@property NSInteger alertsTab;
+@property(readonly) NSArray<SDRRow *> *alerts;
+@property NSInteger pickedAlert;
+@property(readonly) BOOL alertsRing, alertIsBookmark;
+@property(readonly) NSString *alertsEmpty, *alertsNote;
+
+// ---- deep scan
+@property(readonly) BOOL deepOn, deepPaused;       // deepOn: it has the receiver
+@property NSInteger deepPage;                      // set up, where, running, results
+@property(readonly) NSArray<NSString *> *deepTimes, *deepKeeps;
+@property NSInteger deepTime, deepKeep;
+@property BOOL deepKnown, deepBookmarks;
+@property(readonly) NSString *deepWhere, *deepLeft, *deepNow, *deepNowNote, *deepNowFreq, *deepFound, *deepTimeNote, *deepKnownNote, *deepKeepNote, *deepAge, *deepAbout;
+@property(readonly) float deepSweep;               // of the sweep under way, below 0 when there is none
+@property(readonly) NSInteger deepSkips, deepLogged;
+- (void)deepForgetSkips;
+@property(readonly) NSArray<SDRTab *> *deepKinds, *deepTabs;
+@property NSInteger deepTab;
+@property(readonly) NSArray<SDRRow *> *deepRows;   // bands or bookmarks to choose, or the results
+@property NSInteger pickedDeep;
+@property(readonly) BOOL deepPickedKept;
+
+// ---- the last hours
+@property(readonly) BOOL pastEmpty;
+@property(readonly) double pastLow, pastHigh, pastFreq;
+@property(readonly) long pastTop, pastSpan, pastAt, pastFirst;  // Unix time and seconds
+@property NSInteger pastScale;
+@property(readonly) NSArray<NSString *> *pastScales;
+@property(readonly) NSString *pastText, *pastName, *pastState;
+- (nullable CGImageRef)copyPast CF_RETURNS_RETAINED;
+- (void)pastPick:(double)freq at:(long)when;
+- (void)pastMove:(long)seconds;                    // back in time, or forward
+
+// ---- busy times
+@property NSInteger statsPage;                     // channels, hours, people
+@property(readonly) NSArray<SDRRow *> *stats;
+@property NSInteger pickedStat;
+@property(readonly) NSArray<NSNumber *> *statsLooks, *statsHours;  // 24 each
+@property(readonly) NSInteger statsBest;           // the busiest hour, -1 when there is none
+@property(readonly) NSString *statsText;
+
+// ---- places
+@property(readonly) NSArray<SDRRow *> *places;
+@property NSInteger pickedPlace;
 @end
 
 NS_ASSUME_NONNULL_END

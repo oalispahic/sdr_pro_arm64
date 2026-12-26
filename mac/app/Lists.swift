@@ -3,7 +3,7 @@ import SwiftUI
 // ---- bookmarks, a list for each label, and history (follows draw_saved)
 
 /// A row of lists to choose from, as the original's tab row.
-private struct Tabs: View {
+struct Tabs: View {
     let names: [(String, Color)], picked: Int, pick: (Int) -> Void
     var body: some View {
         ScrollView(.horizontal) {

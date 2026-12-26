@@ -1,46 +1,8 @@
 // See Radio.h. The original's interface logic is compiled in right here, so its tables and small
 // helpers can be used as they are. Where it only draws, the same facts are put together below for
 // the Mac interface to draw; each block says which drawing it follows.
-// This file stands in for the drawing half of Ui, so it needs to see inside it. Everything ui.h
-// itself includes comes first, so that only Ui is opened up.
-#include <deque>
-#include <future>
-#include <map>
-#include <string>
-#include <vector>
-#include "bandplan.h"
-#include "cliplog.h"
-#include "deep.h"
-#include "engine.h"
-#include "friends.h"
-#include "geo.h"
-#include "gfx.h"
-#include "history.h"
-#include "lessons.h"
-#include "listen.h"
-#include "morse.h"
-#include "msglog.h"
-#include "pairs.h"
-#include "platform.h"
-#include "stations.h"
-#include "stats.h"
-#include "store.h"
-#include "streets.h"
-#include "wanted.h"
-#include "sound.h"
-#include "ui_kit.h"
-#include <sys/stat.h>
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstring>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
-#include <dirent.h>
-#define private public
-#include "ui.h"
-#undef private
+#include "Inside.h"
+
 #include "../../src/ui.cpp"
 
 #include "ui_tables.inc"
@@ -83,70 +45,10 @@ EMPTY(SDRIdentity)
 EMPTY(SDRBusy)
 
 namespace {
-// The original's texts use a few control characters for its own key symbols, and 127 for degrees.
-NSString* str(const std::string& s) {
-    std::string t;
-    for (char c : s) {
-        switch (c) {
-            case 1: t += "\u25B2"; break;
-            case 2: t += "\u25BC"; break;
-            case 3: t += "\u25C0"; break;
-            case 4: t += "\u25B6"; break;
-            case 5: t += "\u21A9"; break;
-            case 127: t += "\u00B0"; break;
-            default: t += c;
-        }
-    }
-    NSString* n = [NSString stringWithUTF8String:t.c_str()];
-    return n ?: [[NSString alloc] initWithBytes:t.data() length:t.size() encoding:NSISOLatin1StringEncoding] ?: @"";
-}
-
 NSArray<NSString*>* list(const char* const* names, int n) {
     NSMutableArray* a = [NSMutableArray array];
     for (int i = 0; i < n; ++i) [a addObject:str(names[i])];
     return a;
-}
-
-SDRFact* fact(const std::string& title, const std::string& text) {
-    SDRFact* f = [SDRFact new];
-    f.title = str(title);
-    f.text = str(text);
-    return f;
-}
-
-NSData* floats(const std::vector<float>& v) { return [NSData dataWithBytes:v.data() length:v.size() * sizeof(float)]; }
-
-std::string clock_text(long when, const char* same_day, const char* other) {
-    const std::time_t t = when, now = std::time(nullptr);
-    const std::tm then = *std::localtime(&t), today = *std::localtime(&now);
-    char b[32];
-    std::strftime(b, sizeof b, then.tm_yday == today.tm_yday && then.tm_year == today.tm_year ? same_day : other, &then);
-    return b;
-}
-
-// The small screen's 16-bit pixels as RGBA.
-NSData* rgba(const Canvas& c) {
-    NSMutableData* d = [NSMutableData dataWithLength:Canvas::W * Canvas::H * 4];
-    uint8_t* o = static_cast<uint8_t*>(d.mutableBytes);
-    for (uint16_t p : c.px) {
-        const int r = p >> 11, g = p >> 5 & 63, b = p & 31;
-        *o++ = static_cast<uint8_t>(r << 3 | r >> 2), *o++ = static_cast<uint8_t>(g << 2 | g >> 4), *o++ = static_cast<uint8_t>(b << 3 | b >> 2), *o++ = 255;
-    }
-    return d;
-}
-
-SDRInk ink_of(Rgb c) {
-    switch (c) {
-        case kDim: return SDRInkDim;
-        case kAmber: return SDRInkAmber;
-        case kRose: return SDRInkRose;
-        case kMint: return SDRInkMint;
-        case kSky: return SDRInkSky;
-        case kViolet: return SDRInkViolet;
-        case kCoral: return SDRInkCoral;
-        case kTeal: return SDRInkTeal;
-        default: return SDRInkText;
-    }
 }
 
 // As in logs.cpp: a ship goes by its name once that is known.
@@ -156,17 +58,6 @@ std::string sender(const Message& m) {
     return m.from.empty() ? m.kind : m.from;
 }
 
-CGImageRef image(const std::vector<uint8_t>& rgb, int w, int h) {
-    if (w <= 0 || h <= 0 || rgb.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 3) return nullptr;
-    CFDataRef data = CFDataCreate(nullptr, rgb.data(), static_cast<CFIndex>(w) * h * 3);
-    CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGImageRef out = CGImageCreate(static_cast<size_t>(w), static_cast<size_t>(h), 8, 24, static_cast<size_t>(w) * 3, space, kCGBitmapByteOrderDefault | static_cast<uint32_t>(kCGImageAlphaNone), from, nullptr, true, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(from);
-    CFRelease(data);
-    return out;
-}
 }  // namespace
 
 // Has the run of Ui's insides. Everything that touches them goes through here.
@@ -292,8 +183,7 @@ public:
     }
 
     // Something of the original's is over the screen, and it has no drawing here.
-    bool native_entry() const { return u.entry_ <= Entry::Pair || u.entry_ == Entry::LabelName || u.entry_ == Entry::ListName; }
-    bool covered() const { return u.sheet_ || (u.entry_ != Entry::None && !native_entry()) || (u.view_ == View::Explore && u.deep_on()); }
+    bool covered() const { return u.sheet_; }
 
     // draw_banner.
     SDRBanner* banner() const {
@@ -747,6 +637,21 @@ public:
             case Entry::Pair: return "Save which?";
             case Entry::LabelName: return u.label_old_.empty() ? "New label" : "Another name for " + u.label_old_;
             case Entry::ListName: return "Name of the scan list";
+            case Entry::Town: return u.where_for_turn_ || u.where_for_level_ ? "Which street or town are you in?" : !u.where_site_ ? "Street or town of the new place?" : "Your street or town?";
+            case Entry::Who: return "Tell me when somebody is on the air";
+            case Entry::WhoName: return "Name for " + (u.who_at_ >= 0 && u.who_at_ < static_cast<int>(u.store_.wanted.size()) ? u.store_.wanted[static_cast<size_t>(u.who_at_)].label() : std::string("it"));
+            case Entry::PlaceName: return u.naming_site_ ? "What do you call this place?" : "What do you call the new place?";
+            case Entry::PlaceCopy: return "What should " + u.draft_.name + " begin with?";
+            case Entry::PlaceFar: {
+                const Site* s = u.store_.site(u.where_site_);
+                if (!s) return "";
+                const double km = km_between({s->lat, s->lon}, {u.draft_.lat, u.draft_.lon});
+                return "That is " + (km < 1 ? fmt("%.0f m", km * 1000) : fmt(km < 10 ? "%.1f km" : "%.0f km", km)) + " from " + s->name;
+            }
+            case Entry::Labels: {
+                const int at = u.store_.find_bookmark(u.label_freq_, 1);
+                return at < 0 ? "Labels" : "Labels of " + u.store_.bookmarks[static_cast<size_t>(at)].name;
+            }
             default: return "";
         }
     }
@@ -755,27 +660,30 @@ public:
             case Entry::Frequency: return "Go to frequency, " + fmt("%.4g", Source::kMin / 1e6) + " to " + fmt("%.4g MHz", Source::kMax / 1e6);
             case Entry::Name: return u.naming_ >= 0 && u.naming_ < static_cast<int>(u.store_.bookmarks.size()) ? mhz(u.store_.bookmarks[static_cast<size_t>(u.naming_)].freq) + " MHz" : "";
             case Entry::Pair: return mhz(u.set_.freq) + " and " + mhz(u.set_.watch) + " MHz";
+            case Entry::Town: {
+                Place p;
+                if (typed_place(u.text_, p)) return "Enter goes to " + place_text(p) + ".";
+                if (!u.towns_.empty()) return "";
+                if (!trim(u.text_).empty()) return "Nothing begins with that.";
+                return u.streets_.ready() ? "First letters are enough. Add the town if you like: \"tita zen\". Or type a position: 44.203, 17.907" : "First letters are enough. Or type a position: 44.203, 17.907";
+            }
+            case Entry::Who: return who_letters() ? "A * at the end stands for anything." : "Its number. Or type a callsign.";
+            case Entry::PlaceName: return "Home, Work, Cabin, or the town.";
             default: return "";
         }
     }
+    bool who_letters() const { return std::any_of(u.text_.begin(), u.text_.end(), [](char ch) { return ch < '0' || ch > '9'; }); }
     // What the empty field is for, or how to type into it.
     std::string entry_hint() const {
         switch (u.entry_) {
             case Entry::Frequency: return "B or Space types the dot";
             case Entry::LabelName: return "Work, Air, Neighbours...";
             case Entry::ListName: return "Evening round";
+            case Entry::PlaceName: return "Home";
             default: return "";
         }
     }
     std::string entry_text() const { return u.text_; }
-
-    // draw_explore, as the original draws it: the listening screen for what is heard.
-    NSData* listening(Canvas& c) const {
-        c.unclip();
-        c.clear(kInk);
-        u.draw_explore(c);
-        return rgba(c);
-    }
 };
 
 @implementation SDRRadio {
@@ -847,6 +755,9 @@ public:
     _saved_at = millis();
     return self;
 }
+
+- (Ui&)ui { return *_ui; }
+- (Canvas&)canvas { return *_canvas; }
 
 - (BOOL)tick {
     if (!_ui) return NO;
@@ -937,10 +848,6 @@ static Key key_of(SDRKey k) {
 - (double)reachLow { return Source::kMin; }
 - (double)reachHigh { return Source::kMax; }
 - (double)seekingAt { return _mac->u.snap_.scan_at; }
-- (NSData*)smallScreen {
-    _ui->draw(*_canvas);
-    return rgba(*_canvas);
-}
 
 // ---- listening
 
@@ -997,7 +904,6 @@ static Key key_of(SDRKey k) {
 - (NSArray<SDRChip*>*)chips { return _mac->chips(); }
 - (SDRChip*)kind { return _mac->kind(); }
 - (BOOL)waterfallOnly { return _mac->u.set_.waterfall; }
-- (NSData*)listening { return _mac->listening(*_canvas); }
 - (void)toggleWaterfall {
     if (self.view != SDRViewExplore) self.view = SDRViewExplore;
     _mac->key('y');

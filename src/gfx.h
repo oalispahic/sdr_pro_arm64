@@ -31,6 +31,9 @@ public:
     static constexpr int W = 320, H = 170;
     Canvas() : px(W * H) {}
     std::vector<uint16_t> px;
+    // Takes the drawing in place of the pixels, for a screen that can show it finer. The Mac app's does.
+    struct Finer;
+    Finer* finer{nullptr};
 
     static uint16_t pack(Rgb c) { return static_cast<uint16_t>(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x1F)); }
     void clear(Rgb c);
@@ -58,13 +61,28 @@ public:
     static std::string fit(const Font& f, const std::string& s, int w);  // shortened with ".."
     // Word-wrapped; returns the y after the last line.
     int paragraph(const Font& f, int x, int y, int w, int line, int max_lines, const std::string& s, Rgb c);
-    void clip(int x0, int x1) { cx0_ = x0, cx1_ = x1; }
+    void clip(int x0, int x1);
     void unclip() { clip(0, W); }
     bool save_png(const std::string& path) const;
 
 private:
     int cx0_{0}, cx1_{W};
 };
+
+struct Canvas::Finer {
+    virtual ~Finer() = default;
+    virtual void clear(Rgb c) = 0;
+    virtual void clip(int x0, int x1) = 0;
+    virtual void rect(int x, int y, int w, int h, int r, Rgb c, int alpha) = 0;
+    virtual void line(float x0, float y0, float x1, float y1, float thick, Rgb c, int alpha) = 0;
+    virtual void ring(float cx, float cy, float r, float thick, Rgb c, int alpha) = 0;
+    virtual void fill(const std::vector<Point>& p, Rgb c, int alpha) = 0;
+    virtual void text(const Font& f, int x, int y, const std::string& s, Rgb c) = 0;
+};
+inline void Canvas::clip(int x0, int x1) {
+    cx0_ = x0, cx1_ = x1;
+    if (finer) finer->clip(x0, x1);
+}
 
 // Writes rows of w RGB pixels, top first, as a PNG file.
 bool write_png(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb);

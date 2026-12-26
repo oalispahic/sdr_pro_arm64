@@ -10,6 +10,10 @@
 #include <thread>
 #include <unistd.h>
 
+#include <fstream>
+
+#include "big_map.h"
+#include "sharp.h"
 #include "bandplan.h"
 #include "display_tap.h"
 #include "rtlsdr_source.h"
@@ -216,11 +220,53 @@ static void test_bands() {
     check(ordered, "every frequency has a band");
 }
 
+static void test_big_map() {
+    BigMap map(std::ifstream("assets/map/map.bin") ? "assets/map" : "../assets/map");
+    check(map.ready(), "the map files open");
+    const auto began = std::chrono::steady_clock::now();
+    for (double per : {0.0005, 0.004, 0.02, 0.1, 0.5, 5.}) {
+        CGImageRef image = map.draw({43.85, 18.38, per, 1500, 1000, 1}, [] { return false; });
+        check(image && CGImageGetWidth(image) == 1500 && CGImageGetHeight(image) == 1000, "draws near and far");
+        if (image) CGImageRelease(image);
+    }
+    check(std::chrono::steady_clock::now() - began < std::chrono::seconds(8), "in good time");
+    check(!map.draw({43.85, 18.38, 0.004, 1500, 1000, 1}, [] { return true; }), "gives up when told to");
+    BigMap none("nowhere");
+    CGImageRef sea = none.draw({0, 0, 1, 100, 100, 1}, [] { return false; });
+    check(!none.ready() && sea, "without files there is only sea");
+    if (sea) CGImageRelease(sea);
+}
+
+static void test_sharp() {
+    Sharp pen("nowhere");  // the system's font then stands in
+    Canvas c;
+    CGImageRef all = pen.draw(c, 3, 0, Canvas::H, [](Canvas& x) {
+        x.clear(0x102030);
+        x.rect(10, 10, 20, 20, 0xFF0000);
+        check(x.text(font_body, 5, 50, "Hello 12", 0xFFFFFF) == 5 + Canvas::width(font_body, "Hello 12"), "text says where it ends, as on the small screen");
+        x.px[100 * Canvas::W + 100] = 0x07E0;  // as the waterfalls do
+    });
+    check(all && CGImageGetWidth(all) == 960 && CGImageGetHeight(all) == 510, "three times the size");
+    if (all) {
+        CFDataRef d = CGDataProviderCopyData(CGImageGetDataProvider(all));
+        const size_t row = CGImageGetBytesPerRow(all);
+        auto at = [&](size_t x, size_t y) { const uint8_t* p = CFDataGetBytePtr(d) + y * row + x * 4; return p[2] << 16 | p[1] << 8 | p[0]; };
+        check(at(60, 60) == 0xFF0000 && at(200, 60) == 0x102030, "shapes are where they were drawn");
+        check((at(301, 301) >> 8 & 255) > 200, "pixels written straight into the canvas show");
+        CFRelease(d);
+        CGImageRelease(all);
+    }
+    CGImageRef part = pen.draw(c, 3, 21, 154, [](Canvas& x) { x.clear(0); });
+    check(part && CGImageGetHeight(part) == 399, "a part of the rows");
+    if (part) CGImageRelease(part);
+    check(!c.finer, "the canvas is its own again");
+}
+
 int main(int argc, char** argv) {
     const struct {
         const char* name;
         void (*run)();
-    } all[] = {{"dongle", test_dongle}, {"every_tuner", test_every_tuner}, {"own_gain", test_own_gain}, {"picture", test_picture}, {"bands", test_bands}};
+    } all[] = {{"dongle", test_dongle}, {"every_tuner", test_every_tuner}, {"own_gain", test_own_gain}, {"picture", test_picture}, {"bands", test_bands}, {"big_map", test_big_map}, {"sharp", test_sharp}};
     for (const auto& t : all) {
         if (argc < 2) std::printf("%s\n", t.name);
         else if (!std::strcmp(argv[1], t.name)) return t.run(), failures != 0;

@@ -18,9 +18,13 @@ const Font& font_hero = kHero;
 const Font& font_huge = kHuge;
 const Font& font_dial = kDial;
 
-void Canvas::clear(Rgb c) { std::fill(px.begin(), px.end(), pack(c)); }
+void Canvas::clear(Rgb c) {
+    if (finer) return finer->clear(c);
+    std::fill(px.begin(), px.end(), pack(c));
+}
 
 void Canvas::blend(int x, int y, Rgb c, int a) {
+    if (finer) return finer->rect(x, y, 1, 1, 0, c, a);
     if (x < cx0_ || y < 0 || x >= cx1_ || y >= H || a <= 0) return;
     uint16_t& p = px[y * W + x];
     if (a >= 255) {
@@ -33,6 +37,7 @@ void Canvas::blend(int x, int y, Rgb c, int a) {
 }
 
 void Canvas::rect(int x, int y, int w, int h, Rgb c, int a) {
+    if (finer) return finer->rect(x, y, w, h, 0, c, a);
     for (int j = std::max(0, y); j < std::min(H, y + h); ++j)
         for (int i = std::max(0, x); i < std::min(W, x + w); ++i) blend(i, j, c, a);
 }
@@ -44,6 +49,7 @@ int cover(float d, int alpha) { return static_cast<int>(std::clamp(0.5f - d, 0.f
 
 void Canvas::round_rect(int x, int y, int w, int h, int radius, Rgb c, int a) {
     if (w <= 0 || h <= 0) return;
+    if (finer) return finer->rect(x, y, w, h, radius, c, a);
     const float r = std::min({static_cast<float>(radius), static_cast<float>(w) / 2, static_cast<float>(h) / 2});
     const int edge = static_cast<int>(std::ceil(r));
     for (int j = 0; j < h; ++j) {
@@ -63,6 +69,7 @@ void Canvas::round_rect(int x, int y, int w, int h, int radius, Rgb c, int a) {
 }
 
 void Canvas::line(float x0, float y0, float x1, float y1, float thick, Rgb c, int alpha) {
+    if (finer) return finer->line(x0, y0, x1, y1, thick, c, alpha);
     const float dx = x1 - x0, dy = y1 - y0, len = std::max(dx * dx + dy * dy, 1e-6f), half = thick / 2;
     const int l = static_cast<int>(std::floor(std::min(x0, x1) - half - 1)), r = static_cast<int>(std::ceil(std::max(x0, x1) + half + 1));
     const int t = std::max(0, static_cast<int>(std::floor(std::min(y0, y1) - half - 1))), b = std::min(H - 1, static_cast<int>(std::ceil(std::max(y0, y1) + half + 1)));
@@ -83,6 +90,7 @@ void Canvas::line(float x0, float y0, float x1, float y1, float thick, Rgb c, in
 void Canvas::disc(float cx, float cy, float r, Rgb c, int alpha) { line(cx, cy, cx, cy, 2 * r, c, alpha); }
 
 void Canvas::ring(float cx, float cy, float r, float thick, Rgb c, int alpha) {
+    if (finer) return finer->ring(cx, cy, r, thick, c, alpha);
     const float out = r + thick / 2 + 1;
     for (int y = static_cast<int>(cy - out); y <= static_cast<int>(cy + out); ++y)
         for (int x = static_cast<int>(cx - out); x <= static_cast<int>(cx + out); ++x) {
@@ -93,6 +101,7 @@ void Canvas::ring(float cx, float cy, float r, float thick, Rgb c, int alpha) {
 
 void Canvas::fill(const std::vector<Point>& p, Rgb c, int alpha) {
     if (p.size() < 3) return;
+    if (finer) return finer->fill(p, c, alpha);
     float l = p[0].x, r = l, t = p[0].y, b = t;
     for (const Point& q : p) l = std::min(l, q.x), r = std::max(r, q.x), t = std::min(t, q.y), b = std::max(b, q.y);
     const int x0 = std::max(0, static_cast<int>(std::floor(l))), x1 = std::min(W - 1, static_cast<int>(std::ceil(r)));
@@ -139,6 +148,7 @@ int Canvas::width(const Font& f, const std::string& s) {
 int Canvas::height(const Font& f) { return f.height; }
 
 int Canvas::text(const Font& f, int x, int y, const std::string& s, Rgb col) {
+    if (finer) return finer->text(f, x, y, s, col), x + width(f, s);
     for (char ch : s) {
         const unsigned c = static_cast<unsigned char>(ch);
         if (c >= 1 && c <= 5) {

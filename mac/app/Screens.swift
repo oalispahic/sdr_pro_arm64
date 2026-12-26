@@ -9,7 +9,7 @@ struct Screen: View {
                 Nothing(title: r.status.isEmpty ? "No SDR found" : r.status, note: "Plug in an RTL-SDR dongle and it starts by itself. If another radio app is open, close it first.")
             } else {
                 switch r.view {
-                case .explore: Listen()
+                case .explore: if r.deepOn { DeepCard() } else { Listen() }
                 case .discover: Discover()
                 case .bands, .about: Bands()
                 case .saved: Saved()
@@ -19,6 +19,14 @@ struct Screen: View {
                 case .sky: Sky()
                 case .options: Options()
                 case .help: Help()
+                case .map: MapScreen()
+                case .scan: Scanner()
+                case .lists: Lists()
+                case .alerts: Alerts()
+                case .deep: Deep()
+                case .past: Past()
+                case .stats: Stats()
+                case .places: Places()
                 default: Original()
                 }
             }
@@ -31,8 +39,8 @@ struct Screen: View {
 struct Original: View {
     @EnvironmentObject var radio: Radio
     var body: some View {
-        if let image = smallImage(radio.r.smallScreen) {
-            Image(decorative: image, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit).frame(maxWidth: 1280).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20)
+        if let image = radio.r.copyOriginal(6) {
+            Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fit).frame(maxWidth: 1280).clipShape(RoundedRectangle(cornerRadius: 10)).padding(20)
         }
     }
 }
@@ -108,12 +116,12 @@ struct Listen: View {
                     .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Ink.raised)).padding(.top, 34)
                 }
             }
-            Side(width: 344) {
+            Side(width: 440) {
                 // The original's listening screen for this kind of signal: who talks, what is sent, the station's text.
                 if let face = radio.listening {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack { heading("Listening screen"); Spacer(); Button("Hide (Y)") { radio.act { $0.toggleWaterfall() } }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Ink.dim) }
-                        Image(decorative: face, scale: 1).resizable().interpolation(.none).aspectRatio(320 / 170, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
+                        Image(decorative: face, scale: 1).resizable().interpolation(.medium).aspectRatio(320 / 133, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                 } else if r.connected {
                     Act("Show the listening screen", key: "Y") { radio.act { $0.toggleWaterfall() } }

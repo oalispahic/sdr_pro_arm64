@@ -11,9 +11,10 @@ import SwiftUI
 
     // The long lists are put together only while they are on screen, and not on every beat.
     private(set) var hits: [SDRHit] = [], saved: [SDRSaved] = [], savedTabs: [SDRTab] = [], marks: [SDRMark] = []
+    private(set) var stations: [SDRStation] = [], rows: [SDRRow] = [], more: [SDRRow] = []
     private(set) var messages: [SDRMessage] = [], clips: [SDRClip] = [], groups: [SDRGroup] = []
     let bands: [SDRBand]
-    private(set) var picture: CGImage?, sky: CGImage?, listening: CGImage?
+    private(set) var picture: CGImage?, sky: CGImage?, listening: CGImage?, past: CGImage?
     private var pictureOf: (Int, Float) = (-1, 0), skyLines = -1
 
     private var timer: Timer?
@@ -76,6 +77,14 @@ import SwiftUI
             marks = r.marks
             switch r.view {
             case .discover: hits = r.hits
+            case .map: stations = r.stations
+            case .scan: rows = r.scanChannels; more = r.scanStops
+            case .lists: rows = r.lists
+            case .alerts: rows = r.alerts
+            case .deep: rows = r.deepRows
+            case .stats: rows = r.stats
+            case .places: rows = r.places
+            case .past: past = r.pastEmpty ? nil : r.copyPast()
             case .saved: savedTabs = r.savedTabs; saved = r.saved
             case .log:
                 switch r.logList {
@@ -95,7 +104,7 @@ import SwiftUI
             }
         }
         // The listening screen moves with the sound, so it is drawn on every beat.
-        listening = r.view == .explore && !r.waterfallOnly && r.connected ? smallImage(r.listening) : nil
+        listening = r.view == .explore && !r.waterfallOnly && r.connected && !r.deepOn ? r.copyListening(3) : nil
         beat &+= 1
     }
 

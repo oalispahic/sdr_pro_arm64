@@ -44,7 +44,7 @@ The street map is (c) OpenStreetMap contributors (https://www.openstreetmap.org/
 under the Open Database License (https://opendatacommons.org/licenses/odbl/), taken from Overture Maps
 (https://overturemaps.org).
 """
-FRAMEWORKS = ["AppKit", "SwiftUI", "Metal", "QuartzCore", "Accelerate", "AudioToolbox", "CoreAudio", "IOKit", "CoreFoundation", "Security"]
+FRAMEWORKS = ["AppKit", "SwiftUI", "Metal", "QuartzCore", "Accelerate", "AudioToolbox", "CoreAudio", "IOKit", "CoreFoundation", "CoreGraphics", "CoreText", "Security"]
 
 
 def fail(text):
@@ -183,7 +183,7 @@ class Build:
 
     def app(self):
         self.tables()
-        objects = self.objects(self.core() + ["mac/app/Radio.mm"])
+        objects = self.objects(self.core() + sorted(glob.glob("mac/app/*.mm")))
         swift = sorted(glob.glob("mac/app/*.swift"))
         exe = self.dir + "/sdr_pro"
         newest = max(map(os.path.getmtime, swift + objects + ["mac/app/Radio.h", "sdr"]))
@@ -235,6 +235,9 @@ class Build:
             os.makedirs(res + "/map")
             for f in maps:
                 shutil.copy(f, res + "/map")
+        os.makedirs(res + "/fonts")
+        for f in glob.glob("assets/fonts/*.ttf"):  # for the parts drawn as the original draws them
+            shutil.copy(f, res + "/fonts")
         os.makedirs(res + "/Licences")
         for name, path in {**LICENCES, **(self.texts if self.release else {})}.items():
             shutil.copy(path, f"{res}/Licences/{name}.txt")
@@ -275,7 +278,7 @@ class Build:
         core = [f for f in self.core() if not f.endswith("rtlsdr_source.cpp") and f not in screens]
         made = self.objects(core + ["mac/core/rtlsdr_source.cpp", "mac/tests/test_mac.cpp", path])
         objects, rtl, mac, original = made[:-3], *made[-3:]
-        frameworks = [x for f in ("Accelerate", "AudioToolbox", "CoreAudio", "CoreFoundation") for x in ("-framework", f)]
+        frameworks = [x for f in ("Accelerate", "AudioToolbox", "CoreAudio", "CoreFoundation", "CoreGraphics", "CoreText") for x in ("-framework", f)]
         for exe, parts in (("build/tests", [original]), ("build/tests_mac", [rtl, mac])):
             subprocess.run(["clang++", *CPU, self.min, "-o", exe, *objects, *parts, *frameworks], check=True)
         # Each test runs in a folder of its own under build/testing; what the original's tests find one

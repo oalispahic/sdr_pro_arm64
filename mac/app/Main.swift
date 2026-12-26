@@ -16,12 +16,12 @@ struct Main: View {
         .background(Ink.ink)
         .ignoresSafeArea()
         .overlay {
-            // The keys behind Tab, a picker or the deep scan's card: as the original draws them, keys and all.
+            // The keys behind Tab, as the original draws them.
             if r.covered {
                 ZStack {
-                    Color.black.opacity(0.55)
-                    if let image = smallImage(r.smallScreen) {
-                        Image(decorative: image, scale: 1).resizable().interpolation(.none).aspectRatio(contentMode: .fit).frame(maxWidth: 960)
+                    Color.black.opacity(0.55).ignoresSafeArea()
+                    if let image = r.copyOriginal(6) {
+                        Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fit).frame(maxWidth: 960)
                             .clipShape(RoundedRectangle(cornerRadius: 10)).padding(40)
                     }
                 }
@@ -53,7 +53,8 @@ struct Main: View {
 struct Sidebar: View {
     @EnvironmentObject var radio: Radio
     struct Place { let view: SDRView, name: String, icon: String, key: String }
-    // In the order of the original's sections behind Tab: listen, map, discover, log, learn, friends.
+    // In the order of the original's sections behind Tab: listen, map, discover, log, learn. Its Friends need
+    // the store of the small computer the original is made for, so they are left out.
     static let places: [[Place]] = [
         [.init(view: .explore, name: "Listen", icon: "waveform", key: "Esc"),
          .init(view: .map, name: "Map", icon: "map", key: "G"),
@@ -71,7 +72,6 @@ struct Sidebar: View {
          .init(view: .past, name: "Past hours", icon: "clock.arrow.circlepath", key: "Tab T"),
          .init(view: .stats, name: "Busy times", icon: "chart.bar", key: "Tab B")],
         [.init(view: .learn, name: "Learn", icon: "graduationcap", key: "H"),
-         .init(view: .friends, name: "Friends", icon: "person.2", key: "Tab 6"),
          .init(view: .options, name: "Options", icon: "slider.horizontal.3", key: "O"),
          .init(view: .help, name: "Keys", icon: "keyboard", key: "")],
     ]
@@ -202,7 +202,7 @@ private struct Controls: View {
     let names: Bool
     var body: some View {
         let r = radio.r
-        HStack(spacing: 8) {
+        HStack(spacing: names ? 8 : 6) {
             Picker("", selection: radio.value({ $0.mode }, { $0.mode = $1 })) { ForEach(Array(r.modes.enumerated()), id: \.offset) { Text($1).tag($0) } }
                 .pickerStyle(.segmented).fixedSize().help("Mode (M)")
             Choice("Filter", names, r.widths, radio.value({ $0.width }, { $0.width = $1 }), "A, \(r.widthText)")
@@ -212,7 +212,7 @@ private struct Controls: View {
             Spacer(minLength: 0)
             Button { radio.act { $0.muted.toggle() } } label: { Image(systemName: r.muted ? "speaker.slash.fill" : "speaker.wave.2.fill").frame(width: 20).foregroundStyle(r.muted ? Ink.rose : Ink.dim) }
                 .buttonStyle(.plain).help("Mute (Space)").accessibilityLabel("Mute")
-            Slider(value: Binding(get: { Double(r.volume) }, set: { v in radio.act { $0.volume = Int(v.rounded()) } }), in: 0...10).frame(width: names ? 120 : 70).tint(Ink.amber).help("Volume (V and B)")
+            Slider(value: Binding(get: { Double(r.volume) }, set: { v in radio.act { $0.volume = Int(v.rounded()) } }), in: 0...10).frame(width: names ? 120 : 50).tint(Ink.amber).help("Volume (V and B)")
             Act(r.recording ? "Stop" : "Record", on: r.recording, ink: Ink.rose) { radio.act { $0.record() } }
             Act("Bookmark") { radio.act { $0.bookmark() } }.help("Save this frequency (K)")
             Act("Dual", on: r.dual, ink: Ink.sky) { radio.act { $0.toggleDual() } }.help("Two frequencies at once (U U)")
@@ -370,6 +370,27 @@ struct Footer: View {
         case .sky: return [("← →", "Another satellite"), ("S", "Save")]
         case .options: return [("↑ ↓", "Choose"), ("← →", "Change"), ("Esc", "Back")]
         case .help: return [("← →", "Page"), ("Esc", "Learn")]
+        case .map:
+            switch r.mapPage {
+            case 1: return [("↑ ↓", "Next one"), ("Enter", "Messages"), ("T", "Tune"), ("W E", "Zoom"), ("Esc", "Back")]
+            case 2: return [("← → ↑ ↓", "Move"), ("Enter", "It is here"), ("T", "Street or town"), ("W E", "Zoom"), ("Esc", "Cancel")]
+            case 3: return [("Enter", "Measure"), ("N", "Next way"), ("S", "Start again"), ("M", "Only the strength"), ("Esc", "Cancel")]
+            case 4: return [("Enter", "Direction"), ("M", "Strength here"), ("D", "Remove the last"), ("W E", "Zoom"), ("Esc", "Back")]
+            default: return [("↑ ↓", "Pick"), ("Enter", "More"), ("W E", "Zoom"), ("A", "All or this frequency"), ("P", "Places"), ("S", "Find the source"), ("T", "Tune"), ("", "Drag to move, scroll to zoom")]
+            }
+        case .scan: return [("M", r.scanOn ? "Stop" : "Start"), ("Enter", r.scanStopped ? "Go on" : "Stay"), ("→", "Next"), ("S", "Leave out"), ("W", "What to scan"), ("A", "Alerts"), ("L", "Bookmarks"), ("V B", "Volume")]
+        case .lists: return r.listEdited != nil ? [("↑ ↓", "Pick"), ("Enter", "In or out"), ("S", "Scan it"), ("Esc", "Done")] : [("↑ ↓", "Pick"), ("Enter", "Scan it"), ("N", "New"), ("E", "Change"), ("R", "Name"), ("D D", "Delete"), ("Esc", "Back")]
+        case .alerts: return [("← →", "Lists"), ("↑ ↓", "Pick"), ("Enter", r.alertsTab == 0 ? "On or off" : r.alertsTab == 1 ? "On my list" : "Go there"), ("N", "New"), ("B", "Sound"), ("Esc", "Back")]
+        case .deep:
+            switch r.deepPage {
+            case 0: return [("↑ ↓", "Pick"), ("← →", "Change"), ("S", "Start"), ("Esc", "Back")]
+            case 1: return [("↑ ↓", "Pick"), ("Enter", "Tick"), ("← →", "Bands or bookmarks"), ("Esc", "Done")]
+            case 2: return [("Enter", r.deepPaused ? "Go on" : "Wait"), ("R", "Found so far"), ("S S", "Stop"), ("Esc", "In the background")]
+            default: return [("↑ ↓", "Pick"), ("← →", "Kinds"), ("Enter", "Listen"), ("K", "Bookmark"), ("S", "Skip"), ("A", "Bookmark all"), ("Esc", "Back")]
+            }
+        case .past: return [("← →", "Frequency"), ("↑ ↓", "Time"), ("W E", "Shorter or longer"), ("Enter", "Tune there"), ("Esc", "Back"), ("", "Click for a moment, scroll to go back in time")]
+        case .stats: return [("← →", "Page"), ("↑ ↓", "Pick"), ("Enter", "Listen there"), ("Esc", "Back")]
+        case .places: return [("↑ ↓", "Pick"), ("Enter", "Go there"), ("N", "New"), ("R", "Name"), ("M", "On the map"), ("D D", "Delete"), ("Esc", "Back")]
         default: return [("Tab", "Keys"), ("Esc", "Back"), ("", "This screen is drawn as on the handheld. Its keys are shown at the bottom of it.")]
         }
     }
@@ -390,10 +411,14 @@ struct Entry: View {
     var body: some View {
         let r = radio.r
         ZStack {
-            Color.black.opacity(0.45).onTapGesture { radio.press(.esc) }
+            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { radio.press(.esc) }
             VStack(alignment: .leading, spacing: 14) {
                 Text(r.entryTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.text)
-                if r.entry != .pair {
+                if r.entry == .who {
+                    Picker("", selection: Binding(get: { min(1, r.whoKind) }, set: { v in radio.act { $0.whoKind = v } })) { Text("Talkgroup").tag(0); Text("Radio").tag(1) }
+                        .pickerStyle(.segmented).labelsHidden().disabled(r.whoKind == 2).help("Tab")
+                }
+                if ![.pair, .labels, .placeCopy, .placeFar].contains(r.entry) {
                     HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text(r.entryText).foregroundStyle(Ink.amber)
                         Rectangle().fill(Ink.amber).frame(width: 2, height: 28)
@@ -404,18 +429,61 @@ struct Entry: View {
                     .font(.system(size: r.entry == .frequency ? 34 : 24, weight: .light)).monospacedDigit()
                     .padding(12).background(RoundedRectangle(cornerRadius: 8).fill(Ink.ink))
                 }
+                if !r.entryRows.isEmpty { Choices(rows: r.entryRows) }
                 if !r.entryNote.isEmpty { Text(r.entryNote).font(.system(size: 12)).foregroundStyle(Ink.dim) }
                 if r.entry == .frequency { Text(r.entryHint).font(.system(size: 11)).foregroundStyle(Ink.dim) }
                 HStack {
                     Spacer()
-                    Act("Cancel", key: "Esc") { radio.press(.esc) }
+                    if r.entry == .labels {
+                        Act("New", key: "N") { radio.key("n") }
+                        Act("Rename", key: "R") { radio.key("r") }
+                        Act("Delete label", key: "D D") { radio.key("d") }
+                    }
+                    Act(r.entry == .labels ? "Done" : "Cancel", key: "Esc", on: r.entry == .labels) { radio.press(.esc) }
                     if r.entry == .pair { Act("Just this one", key: "1") { radio.key("1") } }
                     if r.entry == .name { Act("Save, then labels", key: "Tab") { radio.press(.tab) } }
-                    Act(r.entry == .pair ? "Both" : r.entry == .frequency ? "Go" : r.entry == .name ? "Save" : "OK", key: "Enter", on: true) { radio.press(.enter) }
+                    if ![.labels, .placeCopy, .placeFar].contains(r.entry) { Act(r.entry == .pair ? "Both" : r.entry == .frequency ? "Go" : r.entry == .name ? "Save" : "OK", key: "Enter", on: true) { radio.press(.enter) } }
                 }
             }
-            .padding(20).frame(width: 440).background(RoundedRectangle(cornerRadius: 14).fill(Ink.panel)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.line))
+            .padding(20).frame(width: 480).background(RoundedRectangle(cornerRadius: 14).fill(Ink.panel)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.line))
         }
+    }
+}
+
+/// Towns that begin with what was typed, labels to tick, or two ways to go on.
+private struct Choices: View {
+    @EnvironmentObject var radio: Radio
+    let rows: [SDRRow]
+    var body: some View {
+        let r = radio.r, labels = r.entry == .labels, two = r.entry == .placeCopy || r.entry == .placeFar
+        ScrollView {
+            VStack(spacing: 3) {
+                ForEach(rows, id: \.row) { i in
+                    Button {
+                        if two { return radio.key("\(i.row + 1)") }
+                        radio.act { $0.pickedEntryRow = i.row }
+                        radio.press(.enter)
+                    } label: {
+                        HStack(spacing: 10) {
+                            if two { KeyCap("\(i.row + 1)") }
+                            if labels { Image(systemName: i.ticked < 0 ? "plus" : i.ticked > 0 ? "checkmark.square.fill" : "square").foregroundStyle(i.ticked < 0 ? Ink.amber : Color(hex: i.rgb)).frame(width: 16) }
+                            else if i.rgb != 0 { Circle().fill(Color(hex: i.rgb)).frame(width: 7, height: 7) }
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(i.name).font(.system(size: 13, weight: .medium)).foregroundStyle(i.faint ? Ink.dim : Ink.text)
+                                if !i.note.isEmpty { Text(i.note).font(.system(size: 11)).foregroundStyle(Ink.dim) }
+                                if two { Text(i.tail).font(.system(size: 11)).foregroundStyle(Ink.dim) }
+                            }
+                            Spacer(minLength: 4)
+                            if !two { Text(i.tail).font(.system(size: 11)).foregroundStyle(Ink.dim).lineLimit(1) }
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(i.row == r.pickedEntryRow || two ? Ink.raised : .clear)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(height: min(320, CGFloat(rows.count) * (two ? 48 : 34)))
     }
 }
 
@@ -424,7 +492,7 @@ struct BusyHours: View {
     let busy: SDRBusy
     var body: some View {
         ZStack {
-            Color.black.opacity(0.45).onTapGesture { radio.act { $0.closeBusy() } }
+            Color.black.opacity(0.45).ignoresSafeArea().onTapGesture { radio.act { $0.closeBusy() } }
             VStack(alignment: .leading, spacing: 12) {
                 Text(busy.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.text)
                 Text(busy.freqText + ", hour by hour").font(.system(size: 12)).foregroundStyle(Ink.dim)

@@ -21,7 +21,11 @@ possible**, and put Mac things in `mac/`.
   `AudioOut::native`, and 640-wide SSTV pictures.
 - `mac/core/`: the dongle through librtlsdr, sound through CoreAudio, the fine spectrum (`display_tap`), extra bands.
 - `mac/app/Radio.mm`: includes `src/ui.cpp` and gives Swift everything it shows (`Radio.h`). It says which original
-  drawing function each block follows. Main thread only.
+  drawing function each block follows. Main thread only. `More.mm` does the same for the map, scanner, alerts, deep scan, past hours,
+  busy times and places; `Inside.h` is what the two share.
+- `mac/core/sharp.*`: takes the original's drawing (`Canvas::finer`) and draws it again at full resolution. The listening panel, Learn, the tour, the
+  Tab key list and any screen without a native one are shown this way, so they follow the original by themselves.
+- `mac/core/big_map.*`: the map for a large window. It includes `src/geo.cpp` and `src/streets.cpp` in a namespace of its own to read their files.
 - `mac/app/*.swift`: the interface. `Model.swift` moves the radio on 60 times a second and redraws at most 13 times a second;
   the spectrum and waterfall draw themselves.
 - `mac/tools/ui_tables.py` takes the texts of Options and Help out of `src/ui.cpp` at build time. `mac/tools/upstream.py` is the update.
@@ -31,6 +35,7 @@ possible**, and put Mac things in `mac/`.
 
 - Everything C++ is built with `-ffast-math`: no NaN or infinity as a marker.
 - The app and the original share the same selection state (`hit_id_`, `band_row_`...): set it, then send the key, so mouse and keys agree.
-- A new screen in the original's `View` list appears drawn as on the handheld (`Original` in `Screens.swift`) until it has a native one.
+- A new screen in the original's `View` list appears drawn as on the handheld (`Original` in `Screens.swift`) until it has a native one. Learn stays that way. Friends is
+  left out of the sidebar: it needs the SPKG Store.
 - Wording: short, plain sentences for people who are new to radio. Colour never carries meaning alone.
 - The dongle code has only been run against the pretend one in `mac/tests/test_mac.cpp` so far.

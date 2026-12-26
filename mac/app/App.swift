@@ -9,7 +9,7 @@ import SwiftUI
     var body: some Scene {
         Window("SDR Pro", id: "main") {
             Main().environmentObject(delegate.radio)
-                .frame(minWidth: 1160, minHeight: 700)
+                .frame(minWidth: 1180, minHeight: 700)
                 .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1440, height: 900)
